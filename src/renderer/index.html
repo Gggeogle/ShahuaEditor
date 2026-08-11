@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>沙画关卡编辑器 · 工程化版</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <span class="logo-car"></span>
+          <span class="logo-person"></span>
+        </div>
+        <div>
+          <h1>沙画关卡编辑器</h1>
+          <p id="headerProjectText">未打开项目 · 导入图案、编辑网格、配置盒子队列、模拟与校验</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button id="saveCurrentBtn" class="primary">保存当前关卡</button>
+        <button id="saveAllBtn" class="success">保存全部</button>
+        <button id="validateAllBtn" class="ghost">校验全部</button>
+        <button id="importJsonBtn" class="ghost">导入旧 JSON</button>
+        <input id="jsonFileInput" class="hidden" type="file" accept="application/json,.json" />
+      </div>
+    </header>
+
+    <div class="app-body">
+      <aside class="sidebar panel">
+        <section class="section">
+          <h2 class="section-title">项目</h2>
+          <div class="field">
+            <label for="projectRootInput">关卡目录 / 父目录（本地路径）</label>
+            <div class="row-fields">
+              <input id="projectRootInput" type="text" placeholder="例如 D:/Project/BusGameLevels" />
+              <button id="openProjectBtn" type="button" class="primary" title="打开已存在的项目">打开</button>
+            </div>
+            <button id="browseProjectBtn" type="button" class="ghost">浏览目录…</button>
+          </div>
+          <div class="field">
+            <label for="projectNameInput">新建文件夹名称（如 A测 / B测）</label>
+            <div class="row-fields">
+              <input id="projectNameInput" type="text" placeholder="示例关卡项目" />
+              <button id="createProjectBtn" type="button" title="在目录中创建新项目结构">新建</button>
+            </div>
+          </div>
+          <div id="projectInfo" class="project-info">尚未打开项目。</div>
+
+          <div class="project-actions">
+            <button id="newLevelBtn" type="button" class="primary">+ 新建关卡</button>
+            <button id="cloneLevelBtn" type="button">复制当前</button>
+            <button id="deleteLevelBtn" type="button" class="danger">删除当前</button>
+            <button id="refreshLevelsBtn" type="button" class="ghost">刷新清单</button>
+          </div>
+          <div class="field">
+            <label for="levelSearchInput">搜索关卡</label>
+            <input id="levelSearchInput" type="text" placeholder="输入 levelId 或运行配置 id 过滤" />
+          </div>
+          <div class="field" id="levelSubdirField" hidden>
+            <label for="levelSubdirSelect">子目录</label>
+            <select id="levelSubdirSelect" title="选择子目录后，关卡列表只显示该目录下的配置"></select>
+          </div>
+          <div id="levelList" class="level-list"></div>
+          <div class="level-nav">
+            <button id="prevLevelBtn" class="ghost">← 上一关</button>
+            <button id="nextLevelBtn" class="ghost">下一关 →</button>
+          </div>
+        </section>
+      </aside>
+
+      <main class="content">
+        <section class="panel section">
+          <h2 class="section-title">关卡基础信息</h2>
+          <div class="basic-grid">
+            <div class="field">
+              <label for="levelName">Level ID（源文件名）</label>
+              <input id="levelName" type="text" placeholder="Level_0001" maxlength="80" />
+            </div>
+            <div class="field">
+              <label for="runtimeConfigId">运行配置 ID（运行文件名）</label>
+              <input id="runtimeConfigId" type="text" placeholder="1001" maxlength="80" />
+            </div>
+          </div>
+        </section>
+
+        <section class="panel section">
+          <h2 class="section-title">Image Source / 沙画图案网格</h2>
+          <p class="section-subtitle">导入 PNG/JPG/WebP 生成主图案网格；网格尺寸（每边格数）与颜色数量均可配置。</p>
+          <div class="source-controls">
+            <div class="field">
+              <label for="imageInput">导入图片</label>
+              <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" />
+            </div>
+            <div class="inline-fields three">
+              <div class="field">
+                <label for="gridSize">主图案网格尺寸（每边格数）</label>
+                <input id="gridSize" type="number" min="20" max="160" step="20" value="40" />
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <button id="applyGridSizeBtn" class="primary">应用网格尺寸</button>
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <span class="helper">支持 40×40、80×80、160×160 等；调整时会按比例重采样主图案与上方补充。</span>
+              </div>
+            </div>
+            <div class="inline-fields four">
+              <div class="field">
+                <label for="colorLimit">使用颜色上限</label>
+                <input id="colorLimit" type="number" min="2" max="19" step="1" value="19" />
+              </div>
+              <div class="field">
+                <label for="fitMode">图片适配</label>
+                <select id="fitMode">
+                  <option value="cover">居中裁剪</option>
+                  <option value="contain">完整显示</option>
+                  <option value="stretch">强制拉伸</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="alphaThreshold">透明阈值（0-254）</label>
+                <input id="alphaThreshold" type="number" min="0" max="254" step="1" value="16" />
+              </div>
+              <div class="field">
+                <label for="seed">Seed</label>
+                <input id="seed" type="number" step="1" value="390840" />
+              </div>
+            </div>
+            <div class="inline-fields three">
+              <div class="field">
+                <label for="transparentColor">透明区域映射颜色</label>
+                <select id="transparentColor"></select>
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <button id="rebuildBtn" class="primary">按当前尺寸生成 / 重算</button>
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <button id="openEditorBtn" class="ghost">放大编辑网格</button>
+              </div>
+            </div>
+            <div class="check-row">
+              <label class="check-label"><input id="nearestNeighbor" type="checkbox" checked /> PNG 像素图邻近采样</label>
+              <label class="check-label"><input id="cleanIsolated" type="checkbox" checked /> 自动清理边缘孤点</label>
+            </div>
+            <div class="inline-fields four">
+              <div class="field">
+                <label for="upperGridRows">补充数字个数（每个数字 = 400 粒 = 5 行 @80 列）</label>
+                <input id="upperGridRows" type="number" min="0" max="100" step="1" value="10" />
+              </div>
+              <div class="field">
+                <label for="upperGridCols">补充颜色列数（跟随主图案）</label>
+                <input id="upperGridCols" type="number" value="40" readonly />
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <button id="applyUpperRowsBtn" class="primary">应用补充行数</button>
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <button id="editUpperGridBtn">编辑上方补充颜色</button>
+              </div>
+            </div>
+            <p class="upper-grid-note">补充网格显示在主图案上方；1 个数字 = 400 粒沙 = 5 条 80 列物理行。增加/减少按数字为单位操作。</p>
+            <div class="upper-row-tools">
+              <button id="autoUpperRowsBtn" class="primary">自动生成补充颜色（每行一色）</button>
+              <span class="helper">补充区不在主图案网格中显示，只在这里用一个方块配一个数字块：80×80 关卡 1 方块 = JSON 8 个数字（400 粒 = 5 行），160×160 = 16 个数字（800 粒）。点击方块选中，点下方色块整块换色；拖拽可调整顺序。</span>
+            </div>
+            <div id="upperRowEditor" class="upper-row-editor"></div>
+            <div class="upper-row-palette-block">
+              <span class="helper">选中数字：<b id="upperRowSelection">未选择</b></span>
+              <div id="upperRowPalette" class="palette"></div>
+            </div>
+          </div>
+
+          <div class="preview-shell">
+            <div id="previewCard" class="preview-card" role="button" tabindex="0" aria-label="点击放大编辑沙画网格">
+              <canvas id="previewCanvas" width="480" height="480"></canvas>
+              <div class="preview-hint">点击组合图案放大编辑</div>
+            </div>
+            <aside class="side-info">
+              <div class="info-box">
+                <strong>网格信息</strong>
+                <p id="gridSummary">主图案网格（尺寸可配置）</p>
+                <p id="upperGridSummary">上方补充（按行配置颜色）</p>
+                <p id="usedColorSummary">合计使用 1 / 19 色</p>
+              </div>
+              <div class="info-box">
+                <strong>固定 19 色板</strong>
+                <div id="mainPalette" class="palette"></div>
+              </div>
+              <div class="info-box">
+                <strong>颜色数量统计</strong>
+                <div id="colorStats" class="color-stats"></div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="panel section">
+          <h2 class="section-title">Bucket Grid / 盒子布局</h2>
+          <p class="section-subtitle">点击任意盒子修改颜色与容量；容量规则修改后立即按新规则重新生成。</p>
+          <div class="bucket-controls">
+            <div class="inline-fields four">
+              <div class="field">
+                <label for="bucketRows">盒子行数</label>
+                <input id="bucketRows" type="number" min="1" max="50" step="1" value="10" />
+              </div>
+              <div class="field">
+                <label for="bucketCols">盒子列数</label>
+                <input id="bucketCols" type="number" min="1" max="20" step="1" value="5" />
+              </div>
+              <div class="field">
+                <label for="spacingX">Spacing X</label>
+                <input id="spacingX" type="number" step="0.01" value="0.08" />
+              </div>
+              <div class="field">
+                <label for="spacingY">Spacing Y</label>
+                <input id="spacingY" type="number" step="0.01" value="0.08" />
+              </div>
+            </div>
+            <p id="bucketCountLimit" class="helper"></p>
+
+            <div class="generation-controls">
+              <div class="inline-fields three">
+                <div class="field">
+                  <label for="bucketMaxCapacity">盒子最大容量</label>
+                  <input id="bucketMaxCapacity" type="number" min="1" max="99999" step="1" value="200" />
+                </div>
+                <div class="field">
+                  <label for="preferredCapacityPrimary">优先容量 1</label>
+                  <input id="preferredCapacityPrimary" type="number" min="1" max="200" step="1" value="200" />
+                </div>
+                <div class="field">
+                  <label for="preferredCapacitySecondary">优先容量 2</label>
+                  <input id="preferredCapacitySecondary" type="number" min="1" max="200" step="1" value="100" />
+                </div>
+              </div>
+              <div id="capacityRuleStatus" class="capacity-rule-status">正在校验容量规则……</div>
+            </div>
+
+            <div class="generation-controls">
+              <div class="inline-fields four">
+                <div class="field">
+                  <label for="safeProgressPercent">顺畅阶段结束进度</label>
+                  <input id="safeProgressPercent" type="number" min="50" max="95" step="1" value="70" />
+                </div>
+                <div class="field">
+                  <label for="lateBlockerCount">后期目标占位盒子</label>
+                  <input id="lateBlockerCount" type="number" min="1" max="4" step="1" value="2" />
+                </div>
+                <div class="field">
+                  <label for="bottleneckMode">卡点方式</label>
+                  <select id="bottleneckMode">
+                    <option value="mixed">颜色错配＋容量错配</option>
+                    <option value="color">优先颜色错配</option>
+                    <option value="capacity" selected>优先容量错配（推荐）</option>
+                  </select>
+                </div>
+              <div class="field">
+                <label for="capacityDelayRatio">容量延迟比例</label>
+                <input id="capacityDelayRatio" type="number" min="10" max="100" step="5" value="25" />
+              </div>
+              <div class="field">
+                <label for="bottleneckWarmupRows">卡点预热行数</label>
+                <input id="bottleneckWarmupRows" type="number" min="1" max="4" step="1" value="2" />
+              </div>
+              </div>
+              <div id="generationReport" class="generation-report">尚未生成进度卡点布局。</div>
+            </div>
+
+            <div class="action-row">
+              <button id="applyGridSizeBtn" class="primary">应用行列</button>
+              <button id="autoDistributeBtn" class="success">生成 0-80% 顺畅＋后期卡点</button>
+              <button id="randomizeBucketBtn">随机颜色</button>
+              <button id="clearBucketsBtn" class="ghost">重置盒子</button>
+            </div>
+          </div>
+
+          <div class="bucket-area">
+            <div id="bucketGrid" class="bucket-grid"></div>
+          </div>
+
+          <div class="selected-editor">
+            <h3 id="selectedBucketTitle">当前选中盒子 [0, 0]</h3>
+            <div class="inline-fields two">
+              <div class="field">
+                <label for="bucketColorId">Bucket colorId</label>
+                <input id="bucketColorId" type="number" min="0" max="18" step="1" value="0" />
+              </div>
+              <div class="field">
+                <label for="bucketCapacity">Bucket num / 容量</label>
+                <input id="bucketCapacity" type="number" min="1" max="200" step="1" value="200" />
+              </div>
+            </div>
+            <label class="check-label" style="margin-top:10px;"><input id="mysteryBucket" type="checkbox" /> Mystery Bucket / 神秘桶</label>
+            <div id="bucketPalette" class="palette" style="margin-top:12px;"></div>
+            <div id="bucketSummary" class="bucket-summary"></div>
+          </div>
+        </section>
+
+        <section class="simulation-panel">
+          <h3>玩法模拟 / 盒子上阵</h3>
+          <p class="simulation-help">每列仅队首盒子可点击；盒子进入传送带后从左向右循环移动，每格吸收主图案最下方若干排（底部检测区域，可在下方调整）同色人物；重力垂直下落优先、受阻向两侧斜滑，上方补充颜色按列补入；容量满足后离场。</p>
+          <div class="simulation-metrics">
+            <div class="simulation-metric"><span>剩余人物</span><b id="simPeopleCount">0</b></div>
+            <div class="simulation-metric"><span>传送带盒子</span><b id="simRoadCount">0 / 6</b></div>
+            <div class="simulation-metric"><span>剩余队列盒子</span><b id="simQueueCount">0</b></div>
+            <div class="simulation-metric"><span>已离场盒子</span><b id="simCompletedCount">0</b></div>
+            <div class="simulation-metric"><span>关卡实时进度</span><b id="simProgressText">0.0%</b></div>
+          </div>
+          <div class="simulation-progress">
+            <div class="simulation-progress-head">
+              <span>已消除人物 / 初始人物总数</span>
+              <b id="simProgressDetail">0 / 0</b>
+            </div>
+            <div class="simulation-progress-track"><div id="simProgressFill" class="simulation-progress-fill"></div></div>
+          </div>
+          <div class="action-row" style="margin-bottom:10px;">
+            <button id="resetSimulationBtn" class="primary">重置模拟</button>
+            <button id="toggleSimulationBtn" class="success">开始循环</button>
+            <button id="resolveSimulationBtn">手动推进一格</button>
+            <label class="simulation-speed" for="simulationSpeed">循环速度
+              <select id="simulationSpeed">
+                <option value="800">慢速</option>
+                <option value="520" selected>正常</option>
+                <option value="280">快速</option>
+              </select>
+            </label>
+            <label class="check-label"><input id="gravityEnabled" type="checkbox" checked /> 启用全画布左右双向斜滑</label>
+            <label class="simulation-speed" for="gravitySubSteps">每步重力子步
+              <input id="gravitySubSteps" type="number" min="1" max="64" step="1" value="12" style="width:76px;height:38px;" />
+            </label>
+            <label class="simulation-speed" for="roadCapacity">传送带容量（可上几个盒子）
+              <input id="roadCapacity" type="number" min="1" max="20" step="1" value="6" style="width:76px;height:38px;" />
+            </label>
+            <label class="simulation-speed" for="absorptionRows">底部检测区域（吸收几排）
+              <input id="absorptionRows" type="number" min="1" max="20" step="1" value="2" style="width:76px;height:38px;" />
+            </label>
+          </div>
+          <div class="simulation-layout">
+            <div class="simulation-subpanel">
+              <strong>循环传送带（从左向右，右端回到左端）</strong>
+              <div id="simRoad" class="sim-road"></div>
+              <div id="simulationStatus" class="simulation-status" aria-live="polite"></div>
+            </div>
+            <div class="simulation-subpanel">
+              <strong>盒子队列（黄色描边为可上阵盒子）</strong>
+              <div class="sim-queue-wrap"><div id="simQueueGrid" class="sim-queue-grid"></div></div>
+            </div>
+            <div class="simulation-subpanel" style="grid-column:1 / -1;">
+              <strong>模拟中的主图案</strong>
+              <canvas id="simPreviewCanvas" class="sim-preview-canvas" width="400" height="400"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <section class="batch-analysis-panel">
+          <h3>多策略批量模拟 / 路径压力测试</h3>
+          <p class="batch-analysis-help">分别模拟最优离场、可见颜色贪心、小容量优先和风险混合四类路径；统计通关率、持续卡点与硬死局分布。批量测试在 Web Worker 中运行，不会阻塞界面。</p>
+          <div class="inline-fields four">
+            <div class="field">
+              <label for="batchRunsPerStrategy">每种策略模拟次数</label>
+              <input id="batchRunsPerStrategy" type="number" min="5" max="500" step="5" value="50" />
+            </div>
+            <div class="field">
+              <label for="batchSeed">批量模拟 Seed</label>
+              <input id="batchSeed" type="number" step="1" value="92731" />
+            </div>
+            <div class="field">
+              <label for="batchRoadThreshold">卡点占位阈值</label>
+              <input id="batchRoadThreshold" type="number" min="2" max="5" step="1" value="3" />
+            </div>
+            <div class="field">
+              <label for="batchChoiceThreshold">卡点有效选择上限</label>
+              <input id="batchChoiceThreshold" type="number" min="0" max="5" step="1" value="2" />
+            </div>
+          </div>
+          <div class="inline-fields four" style="margin-top:9px;">
+            <div class="field">
+              <label for="batchMaxSteps">单次最大决策步数</label>
+              <input id="batchMaxSteps" type="number" min="100" max="20000" step="100" value="4000" />
+            </div>
+            <div class="field">
+              <label>&nbsp;</label>
+              <button id="runBatchAnalysisBtn" class="success">运行多策略压力测试</button>
+            </div>
+            <div class="field">
+              <label>&nbsp;</label>
+              <button id="cancelBatchAnalysisBtn" class="ghost" disabled>停止测试</button>
+            </div>
+            <div class="field">
+              <label>&nbsp;</label>
+              <button id="stabilizeLayoutBtn" class="primary">一键稳态修复并重测</button>
+            </div>
+          </div>
+          <div class="batch-analysis-progress">
+            <div class="batch-analysis-progress-head">
+              <span id="batchProgressLabel">尚未运行测试</span>
+              <b id="batchProgressText">0 / 0</b>
+            </div>
+            <div class="batch-analysis-progress-track"><div id="batchProgressFill" class="batch-analysis-progress-fill"></div></div>
+          </div>
+          <div class="batch-summary-grid">
+            <div class="batch-summary-card"><span>总模拟路径</span><b id="batchTotalRuns">0</b></div>
+            <div class="batch-summary-card"><span>综合通关率</span><b id="batchWinRate">—</b></div>
+            <div class="batch-summary-card"><span>全策略硬死局率</span><b id="batchDeadlockRate">—</b></div>
+            <div class="batch-summary-card"><span>常规路径硬死局率</span><b id="batchNormalDeadlockRate">—</b></div>
+            <div class="batch-summary-card"><span>持续卡点路径</span><b id="batchBottleneckRate">—</b></div>
+            <div class="batch-summary-card"><span>持续卡点中位数</span><b id="batchBottleneckMedian">—</b></div>
+            <div class="batch-summary-card"><span>卡点 P10～P90</span><b id="batchBottleneckRange">—</b></div>
+            <div class="batch-summary-card"><span>硬死局发生中位数</span><b id="batchDeadlockMedian">—</b></div>
+          </div>
+          <div class="batch-result-layout">
+            <div class="batch-result-card">
+              <strong>各操作策略结果</strong>
+              <div class="batch-table-wrap">
+                <table class="batch-table">
+                  <thead><tr><th>策略</th><th>路径特征</th><th>次数</th><th>通关率</th><th>硬死局率</th><th>卡点率</th><th>卡点P50</th><th>平均结束进度</th></tr></thead>
+                  <tbody id="batchStrategyTableBody"><tr><td colspan="8" style="text-align:center;color:var(--muted);">尚无测试结果</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="batch-result-card">
+              <strong>首次持续卡点进度分布</strong>
+              <div id="batchBottleneckHistogram" class="batch-histogram"><div style="color:var(--muted);font-size:12px;">运行测试后显示分布。</div></div>
+            </div>
+            <div class="batch-result-card">
+              <strong>硬死局发生进度分布</strong>
+              <div id="batchDeadlockHistogram" class="batch-histogram"><div style="color:var(--muted);font-size:12px;">运行测试后显示分布。</div></div>
+            </div>
+            <div class="batch-result-card" style="grid-column:1 / -1;">
+              <strong>每个盒子的上阵进度区间</strong>
+              <div class="batch-table-wrap" style="max-height:430px;">
+                <table class="batch-table">
+                  <thead><tr><th>盒子</th><th>颜色 / 容量</th><th>阶段</th><th>被上阵次数</th><th>覆盖路径</th><th>最早上阵</th><th>平均上阵</th><th>最晚上阵</th><th>跨度</th></tr></thead>
+                  <tbody id="batchBucketRangeTableBody"><tr><td colspan="9" style="text-align:center;color:var(--muted);">尚无测试结果</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div id="batchAnalysisStatus" class="batch-analysis-status">当前测试结果为空。修改人物图案、盒子布局或容量后，请重新运行压力测试。</div>
+        </section>
+
+      </main>
+
+      <aside class="sidebar panel svn-sidebar">
+        <section class="section">
+          <h2 class="section-title">SVN 版本控制</h2>
+          <p class="section-subtitle">管理本机已 checkout 的 SVN 工作副本</p>
+
+          <div class="svn-block">
+            <div class="svn-block-title">工作副本</div>
+            <div class="svn-root-row">
+              <div class="field">
+                <input id="svnRootInput" type="text" placeholder="选择任意工作副本目录" />
+              </div>
+              <button id="svnBrowseBtn" type="button" class="ghost">浏览</button>
+              <button id="svnApplyRootBtn" type="button" class="primary">应用</button>
+            </div>
+            <div class="svn-info-row">
+              <div class="info-box">
+                <strong>工作副本</strong>
+                <p id="svnRootText">—</p>
+              </div>
+              <div class="info-box">
+                <strong>仓库版本</strong>
+                <p id="svnRepoText">—</p>
+              </div>
+              <div class="info-box">
+                <strong>SVN CLI</strong>
+                <p id="svnCliText">检测中…</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="svn-block">
+            <div class="svn-block-title">操作</div>
+            <div class="svn-actions">
+              <button id="svnRefreshBtn" class="primary">刷新状态</button>
+              <button id="svnUpdateBtn" class="success">SVN 更新</button>
+              <button id="svnCleanupBtn" class="ghost">清理</button>
+              <button id="svnAutoAddBtn" class="ghost">自动添加新文件</button>
+              <button id="svnCommitBtn" class="primary svn-commit-btn" disabled>提交更改</button>
+            </div>
+            <div class="field svn-commit-field">
+              <label for="svnCommitMessage">提交说明</label>
+              <input id="svnCommitMessage" type="text" placeholder="[LevelEditor] 描述本次修改内容" />
+            </div>
+          </div>
+
+          <div class="svn-block">
+            <div class="svn-block-title">变更文件</div>
+            <div class="svn-select-bar">
+              <label class="check-label"><input id="svnSelectAll" type="checkbox" /> 全选</label>
+              <span id="svnSelectedCount" class="svn-selected-count">已选 0 个</span>
+            </div>
+            <div class="svn-hint">未版本控制文件（?）勾选后会自动 svn add 再提交</div>
+            <div id="svnStatusList" class="svn-status-list">点击“刷新状态”查看工作副本变更。</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <footer class="panel footer-status">
+      <span id="statusText">编辑器已就绪。</span>
+      <span id="dirtyText">未保存</span>
+      <span id="buildVersion" class="build-version"></span>
+    </footer>
+  </div>
+
+  <div id="editorModal" class="modal" aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="editorTitle">沙画格子放大编辑</h2>
+          <p>画笔可拖动上色；油漆桶支持连通区域或全图同色替换；按 Esc 关闭。</p>
+        </div>
+        <button id="closeEditorBtn" class="danger">关闭</button>
+      </header>
+      <div class="modal-body">
+        <div class="canvas-viewport" id="canvasViewport">
+          <canvas id="editorCanvas"></canvas>
+        </div>
+        <aside class="editor-sidebar">
+          <div class="info-box">
+            <strong>编辑区域</strong>
+            <div class="editor-targets">
+              <button class="editor-target-btn active" data-target="combined">合并查看</button>
+              <button class="editor-target-btn" data-target="main">主图案画</button>
+              <button class="editor-target-btn" data-target="upper">上方补充颜色</button>
+            </div>
+            <div class="region-legend"><span><i class="legend-line"></i>黄色分界线下方为主图案</span></div>
+          </div>
+          <div class="info-box hover-info" id="hoverInfo">移动鼠标到网格上查看坐标与颜色。</div>
+          <div class="info-box">
+            <strong>编辑工具</strong>
+            <div class="editor-tools">
+              <button class="tool-btn active" data-tool="brush">画笔</button>
+              <button class="tool-btn" data-tool="fill">油漆桶</button>
+              <button class="tool-btn" data-tool="eyedropper">吸管</button>
+              <button id="undoBtn">撤销</button>
+              <button id="redoBtn">重做</button>
+            </div>
+            <div class="editor-tools" style="margin-top:8px;">
+              <button id="zoomOutBtn">缩小</button>
+              <button id="zoomInBtn">放大</button>
+              <button id="resetZoomBtn">默认大小</button>
+            </div>
+          </div>
+          <div class="info-box">
+            <strong id="zoomInfo">1 格 = 8 px</strong>
+            <div class="field">
+              <label for="brushSize">画笔尺寸</label>
+              <select id="brushSize">
+                <option value="1">1 × 1</option>
+                <option value="2">2 × 2</option>
+                <option value="3">3 × 3</option>
+                <option value="5">5 × 5</option>
+              </select>
+            </div>
+            <label class="check-label" style="margin-top:10px;"><input id="replaceAllSame" type="checkbox" /> 油漆桶：全图同色替换</label>
+          </div>
+          <div class="info-box">
+            <strong>当前颜色 SH id</strong>
+            <input id="editorColorId" type="number" min="0" max="18" step="1" value="0" />
+            <div id="editorPalette" class="palette" style="margin-top:12px;"></div>
+          </div>
+          <div class="info-box key-hint">
+            快捷键：B 画笔、F 油漆桶、I 吸管、Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做。<br />
+            一次按下并拖动视为一条操作记录，最多保留 50 次。
+          </div>
+        </aside>
+      </div>
+      <footer class="modal-footer">
+        <span id="editorFooterText">修改会实时保留，并同步刷新主界面图案。</span>
+        <button id="finishEditorBtn" class="primary">完成并关闭</button>
+      </footer>
+    </div>
+  </div>
+
+  <div id="confirmDialog" class="modal confirm-modal" aria-hidden="true">
+    <div class="confirm-dialog">
+      <h3 id="confirmTitle">确认操作</h3>
+      <p id="confirmBody"></p>
+      <div class="confirm-actions">
+        <button id="confirmPrimaryBtn" class="primary">确定</button>
+        <button id="confirmSecondaryBtn" class="ghost">次要</button>
+        <button id="confirmCancelBtn" class="ghost">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="folderModal" class="modal folder-modal" aria-hidden="true">
+    <div class="folder-dialog">
+      <header class="folder-header">
+        <div>
+          <h3 id="folderTitle">选择文件夹</h3>
+          <p id="folderHint">导航到目标目录后点击“选择此文件夹”。</p>
+        </div>
+        <button id="folderCloseBtn" type="button" class="ghost" title="关闭">✕</button>
+      </header>
+      <div class="folder-path-row">
+        <input id="folderPathInput" type="text" placeholder="输入或粘贴目录路径后回车" />
+        <button id="folderJumpBtn" type="button" class="primary">跳转</button>
+        <button id="folderUpBtn" type="button" class="ghost">上级</button>
+      </div>
+      <div id="folderDrives" class="folder-drives"></div>
+      <div id="folderList" class="folder-list"></div>
+      <footer class="folder-footer">
+        <button id="folderSelectBtn" type="button" class="primary">选择此文件夹</button>
+        <button id="folderCancelBtn" type="button" class="ghost">取消</button>
+      </footer>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <div id="appReady" class="sr-only">loading</div>
+  <script type="module" src="/main.ts"></script>
+</body>
+</html>

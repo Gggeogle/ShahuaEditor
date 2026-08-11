@@ -1,0 +1,31 @@
+{
+  "name": "bus-level-editor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "沙画关卡编辑器（工程化版）：Vite + TypeScript 前端 + Node 本地服务 + SVN 接入",
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "tsx watch src/server/server.ts",
+    "build": "vite build",
+    "start": "npm run build && npm run server",
+    "server": "tsx src/server/server.ts",
+    "validate": "tsx scripts/validate-all.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "iconv-lite": "^0.7.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.0",
+    "puppeteer-core": "^25.5.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.3.5",
+    "vitest": "^3.0.5"
+  }
+}

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.editor-logs/
+.cache/
+sample-project/backups/
+*.log
+.DS_Store
