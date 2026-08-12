@@ -1,7 +1,13 @@
-import { ABSORPTION_ROWS, BATCH_STRATEGIES, ROAD_CAPACITY } from '../../shared/constants/gameplay';
+import { ABSORPTION_ROWS, BATCH_STRATEGIES, NORMAL_STRATEGY_IDS, ROAD_CAPACITY } from '../../shared/constants/gameplay';
 import type { BucketConfig } from '../../shared/models/bucket';
-import type { BatchAnalysisResult, BatchAnalysisSettings, StrategyStats } from '../../shared/models/simulation';
-import { batchRunOne } from './strategy-engine';
+import type {
+  BatchAnalysisResult,
+  BatchAnalysisSettings,
+  BottleneckAnalysisSummary,
+  BucketDeploymentRange,
+  StrategyStats
+} from '../../shared/models/simulation';
+import { batchPercentile, batchRunOne } from './strategy-engine';
 import type { GridInput } from './gravity-engine';
 
 export function batchEmptyStrategyStats(strategy: { id: string; name: string; description: string }): StrategyStats {
@@ -115,4 +121,41 @@ export function analyzeLevel(input: BatchAnalysisInput, settings: BatchAnalysisS
     }
   }
   return results;
+}
+
+/** 从多策略批量结果中统一计算 P10/P50/P90、卡点触发率、硬死局率与桶上阵区间。 */
+export function summarizeBottleneckAnalysis(results: BatchAnalysisResult): BottleneckAnalysisSummary {
+  const normalStats = NORMAL_STRATEGY_IDS
+    .map(id => results.strategyStats[id])
+    .filter((stats): stats is StrategyStats => Boolean(stats));
+  const normalRuns = normalStats.reduce((sum, stats) => sum + stats.runs, 0);
+  const normalDeadlocks = normalStats.reduce((sum, stats) => sum + stats.deadlocks, 0);
+  const normalBottleneck = normalStats.reduce((sum, stats) => sum + stats.bottleneckProgresses.length, 0);
+  const optimal = results.strategyStats.optimal;
+  const bucketRanges: BucketDeploymentRange[] = results.bucketRanges.map((range, bucketIndex) => {
+    const average = range.count > 0 ? range.sum / range.count : null;
+    const min = range.count > 0 ? range.min : null;
+    const max = range.count > 0 ? range.max : null;
+    return {
+      bucketIndex,
+      count: range.count,
+      minProgress: min,
+      averageProgress: average,
+      maxProgress: max,
+      span: min != null && max != null ? max - min : null
+    };
+  });
+  return {
+    totalRuns: results.totalRuns,
+    winRate: results.totalRuns > 0 ? results.totalWins / results.totalRuns : 0,
+    normalDeadlockRate: normalRuns > 0 ? normalDeadlocks / normalRuns : 0,
+    allDeadlockRate: results.totalRuns > 0 ? results.totalDeadlocks / results.totalRuns : 0,
+    bottleneckRate: normalRuns > 0 ? normalBottleneck / normalRuns : 0,
+    bottleneckP10: batchPercentile(results.bottleneckProgresses, 0.1),
+    bottleneckP50: batchPercentile(results.bottleneckProgresses, 0.5),
+    bottleneckP90: batchPercentile(results.bottleneckProgresses, 0.9),
+    deadlockP50: batchPercentile(results.deadlockProgresses, 0.5),
+    optimalWinRate: optimal && optimal.runs > 0 ? optimal.wins / optimal.runs : 0,
+    bucketRanges
+  };
 }

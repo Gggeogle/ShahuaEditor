@@ -367,6 +367,21 @@ label { color: var(--muted); font-size: 13px; }
   line-height: 1.65;
 }
 .generation-report strong { color: var(--text); }
+.tune-result-panel {
+  margin-top: 9px;
+  padding: 11px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: rgba(11, 18, 28, .82);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  display: grid;
+  gap: 4px;
+}
+.tune-result-panel.ok { border-color: rgba(46, 168, 107, .65); }
+.tune-result-panel.warn { border-color: rgba(255, 185, 74, .75); }
+.tune-result-panel b { color: var(--text); }
 .capacity-rule-status {
   margin-top: 8px;
   padding: 9px 10px;

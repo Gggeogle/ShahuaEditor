@@ -142,6 +142,31 @@ export interface BucketRange {
   max: number;
 }
 
+/** 每个桶位置在多条玩家路径下的上阵进度区间。 */
+export interface BucketDeploymentRange {
+  bucketIndex: number;
+  count: number;
+  minProgress: number | null;
+  averageProgress: number | null;
+  maxProgress: number | null;
+  span: number | null;
+}
+
+/** 统一的卡点分析结果摘要（供自动调参器使用）。 */
+export interface BottleneckAnalysisSummary {
+  totalRuns: number;
+  winRate: number;
+  normalDeadlockRate: number;
+  allDeadlockRate: number;
+  bottleneckRate: number;
+  bottleneckP10: number | null;
+  bottleneckP50: number | null;
+  bottleneckP90: number | null;
+  deadlockP50: number | null;
+  optimalWinRate: number;
+  bucketRanges: BucketDeploymentRange[];
+}
+
 export interface BatchAnalysisResult {
   totalRuns: number;
   totalWins: number;

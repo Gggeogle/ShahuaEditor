@@ -177,7 +177,7 @@ export class BatchPanel {
     if (this.store.state.batchRunning) return;
     const results = this.store.state.batchResults;
     const generator = this.store.state.document.generator;
-    let safePercent = clampInt(generator.safeProgressPercent, 50, 95, 70);
+    let safePercent = clampInt(generator.safeProgressPercent, 50, 95, 74);
     let blockers = clampInt(generator.lateBlockerCount, 1, 4, 2);
     let delay = clampInt(generator.capacityDelayRatio, 10, 100, 25);
     let mode: 'mixed' | 'color' | 'capacity' = generator.bottleneckMode;

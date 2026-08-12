@@ -15,7 +15,13 @@ import {
   UNDO_LIMIT
 } from '../../shared/constants/gameplay';
 import type { BucketConfig, BucketGeneratorConfig, CapacityRules } from '../../shared/models/bucket';
-import type { AnalysisSettings, GameExportMeta, GameplayConfig, ImageSourceConfig } from '../../shared/models/level';
+import type {
+  AnalysisSettings,
+  GameExportMeta,
+  GameplayConfig,
+  GenerationMeta,
+  ImageSourceConfig
+} from '../../shared/models/level';
 import type { BatchAnalysisResult, GameplaySession, SimulationStepResult } from '../../shared/models/simulation';
 import type { BucketGenerationResult } from '../../shared/models/level';
 import type { LevelDocument } from '../../core/serialization/source-serializer';
@@ -39,6 +45,7 @@ import {
   deploySimulationBucket,
   gameplayPeopleCount,
   gameplayQueueCount,
+  mergeSameColorRoadBuckets,
   resetGameplaySession,
   simulationProgressInfo
 } from '../../core/simulation/gameplay-engine';
@@ -51,6 +58,7 @@ export interface EditorState {
   runtimeConfigId: string;
   displayName: string;
   gameExport: GameExportMeta;
+  generationMeta: GenerationMeta | null;
   document: LevelDocument;
   selectedMainColor: number;
   selectedBucketIndex: number;
@@ -92,6 +100,7 @@ export class EditorStore {
     runtimeConfigId: '',
     displayName: '',
     gameExport: {},
+    generationMeta: null,
     document: {
       grids: { size: MAIN_GRID_SIZE, upperRows: 0, sandGrid: new Uint8Array(MAIN_GRID_SIZE * MAIN_GRID_SIZE), upperGrid: new Uint8Array(0) },
       buckets: [],
@@ -100,7 +109,7 @@ export class EditorStore {
       capacityRules: { maxCapacity: 200, preferredCapacities: [200, 100] },
       spacingX: 0.08,
       spacingY: 0.08,
-      generator: { safeProgressPercent: 70, lateBlockerCount: 2, bottleneckMode: 'capacity', capacityDelayRatio: 25, bottleneckWarmupRows: 2 },
+      generator: { safeProgressPercent: 74, lateBlockerCount: 2, bottleneckMode: 'capacity', capacityDelayRatio: 25, bottleneckWarmupRows: 2 },
       imageSource: { fileName: '', gridSize: MAIN_GRID_SIZE, colorLimit: 19, seed: 390840, fitMode: 'cover', transparentColorId: 11, alphaThreshold: 16, nearestNeighbor: true, cleanIsolatedPixels: true },
       gameplay: {} as GameplayConfig,
       analysisSettings: {} as AnalysisSettings
@@ -130,7 +139,8 @@ export class EditorStore {
     runtimeConfigId: string,
     displayName: string,
     document: LevelDocument,
-    gameExport: GameExportMeta = {}
+    gameExport: GameExportMeta = {},
+    generationMeta: GenerationMeta | null = null
   ): void {
     this.undoStack = [];
     this.redoStack = [];
@@ -138,6 +148,7 @@ export class EditorStore {
     this.state.runtimeConfigId = runtimeConfigId;
     this.state.displayName = displayName;
     this.state.gameExport = { ...gameExport };
+    this.state.generationMeta = generationMeta ? { ...generationMeta } : null;
     this.state.document = document;
     this.state.selectedMainColor = 0;
     this.state.selectedBucketIndex = 0;
@@ -159,12 +170,19 @@ export class EditorStore {
   /** 从 LevelSource 加载关卡（导入 JSON / 切换关卡），默认标记为未保存修改。 */
   loadLevelSource(source: LevelSource, markAsDirty = true): void {
     const document = applyLevelSource(source);
+    const editorMeta = source.gameExport?.editor && typeof source.gameExport.editor === 'object'
+      ? source.gameExport.editor as Record<string, unknown>
+      : {};
+    const generationMeta = editorMeta.generationMeta && typeof editorMeta.generationMeta === 'object'
+      ? editorMeta.generationMeta as GenerationMeta
+      : null;
     this.loadDocument(
       source.levelId,
       source.runtimeConfigId,
       source.metadata.displayName || source.levelId,
       document,
-      source.gameExport ?? {}
+      source.gameExport ?? {},
+      generationMeta
     );
     if (markAsDirty) this.markDirty(`已导入 ${source.levelId}。`);
   }
@@ -569,6 +587,16 @@ export class EditorStore {
     return result;
   }
 
+  /** 应用自动校准后的桶布局，并保存调参元数据。 */
+  applyGeneratedLayout(buckets: BucketConfig[], meta: GenerationMeta | null): void {
+    const doc = this.state.document;
+    doc.buckets = normalizeBuckets(buckets, doc.bucketRows, doc.bucketCols, doc.capacityRules);
+    this.state.selectedBucketIndex = 0;
+    this.state.generationMeta = meta ? { ...meta } : null;
+    this.resetSimulation();
+    this.markDirty('已应用自动校准后的桶布局。');
+  }
+
   randomizeBucketColors(): void {
     const doc = this.state.document;
     const counts = this.getColorCounts();
@@ -624,6 +652,16 @@ export class EditorStore {
       subSteps: this.state.document.gameplay?.gravity?.subSteps ?? 12
     };
     const result = advanceSimulationStep(this.state.simulation, config);
+    this.emit();
+    return result;
+  }
+
+  /** 玩法模拟：合成传送带上 ≥3 个同色桶（容量与已吸收 = 各组之和）。 */
+  mergeRoadBuckets(): { merged: number; freedSlots: number } {
+    const result = mergeSameColorRoadBuckets(this.state.simulation);
+    if (result.merged > 0) {
+      this.state.simulation.message = `合成：${result.merged} 组同色桶已合成大桶（容量 = 各组容量之和），释放 ${result.freedSlots} 个传送带槽位。`;
+    }
     this.emit();
     return result;
   }

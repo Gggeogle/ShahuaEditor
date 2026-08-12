@@ -273,3 +273,32 @@ export function deploySimulationBucket(session: GameplaySession, col: number): {
   session.message = `第 ${col + 1} 列队首盒子已从传送带左端上阵，将持续向右移动并循环吸收。`;
   return { ok: true, message: session.message };
 }
+
+/**
+ * 玩法模拟的合成机制：传送带上同一颜色 ≥3 个桶时，合并为一个大桶，
+ * 容量 = 三者容量之和，已吸收 = 三者已吸收之和，保留最早桶的位置，释放其余槽位。
+ * 合成后的大桶仍可与后续上阵的同色小桶继续合并。
+ */
+export function mergeSameColorRoadBuckets(session: GameplaySession): { merged: number; freedSlots: number } {
+  const byColor = new Map<number, RoadBucket[]>();
+  for (const bucket of session.road) {
+    const list = byColor.get(bucket.colorId) ?? [];
+    list.push(bucket);
+    byColor.set(bucket.colorId, list);
+  }
+  let merged = 0;
+  let freedSlots = 0;
+  for (const list of byColor.values()) {
+    if (list.length < 3) continue;
+    const capacity = list.reduce((sum, bucket) => sum + bucket.capacity, 0);
+    const filled = list.reduce((sum, bucket) => sum + bucket.filled, 0);
+    const keep = list[0];
+    keep.capacity = capacity;
+    keep.filled = Math.min(capacity, filled);
+    const removeIds = new Set(list.slice(1).map(bucket => bucket.id));
+    session.road = session.road.filter(bucket => !removeIds.has(bucket.id));
+    merged += 1;
+    freedSlots += list.length - 1;
+  }
+  return { merged, freedSlots };
+}

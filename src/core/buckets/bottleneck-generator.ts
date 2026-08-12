@@ -18,7 +18,9 @@ export function plannerCreateLateBottleneck(
   mode: BottleneckMode,
   delayRatio: number,
   settings: CapacitySettings,
-  absorptionRows = ABSORPTION_ROWS
+  absorptionRows = ABSORPTION_ROWS,
+  targetDeployProgress = 0.74,
+  targetPressureProgress = 0.80
 ): LateBottleneckResult {
   const visibleAtStart = plannerVisibleCounts(lateStartColumns, absorptionRows);
   const totalAtStart = plannerTotalCounts(lateStartColumns);
@@ -56,6 +58,9 @@ export function plannerCreateLateBottleneck(
       mystery: false,
       phase: 'blocker',
       order: 0,
+      bottleneckType: 'color',
+      targetDeployProgress,
+      targetPressureProgress,
       note: '颜色延迟：预热阶段提前暴露，等待较近层级的同色人物出现；仅在无法构造容量残留时使用'
     });
     return true;
@@ -86,6 +91,10 @@ export function plannerCreateLateBottleneck(
           order: 0,
           warmupFill: item.num,
           warmupResidual: moved,
+          bottleneckType: 'capacity',
+          targetDeployProgress,
+          targetPressureProgress,
+          residualRatio: Math.min(0.95, Math.max(0.01, moved / (item.num + moved))),
           note: `渐进占位：预计先吸收约 ${item.num}，再残留约 ${moved} 容量等待后续同色人物，提前站位但不立即形成硬卡点`
         });
         return true;
@@ -115,6 +124,10 @@ export function plannerCreateLateBottleneck(
         mystery: false,
         phase: 'blocker',
         order: 0,
+        bottleneckType: visibleAtStart[item.colorId] > 0 ? 'capacity' : 'color',
+        targetDeployProgress,
+        targetPressureProgress,
+        residualRatio: visibleAtStart[item.colorId] > 0 ? 0.2 : undefined,
         note: visibleAtStart[item.colorId] > 0
           ? '延后容量：当前可能吸收部分，但生成容量保证其暂时不会立即离场'
           : '延后颜色：当前不可见，提前上阵后暂时占位'
@@ -130,6 +143,8 @@ export function plannerCreateLateBottleneck(
     mystery: false,
     phase: 'recovery' as const,
     order: 0,
+    targetDeployProgress: Math.min(0.98, targetPressureProgress + 0.04),
+    targetPressureProgress,
     note: '后期解锁盒子：用于清除阻挡颜色并逐步释放卡点盒子'
   }));
   return { blockers, recovery };

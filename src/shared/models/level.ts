@@ -94,6 +94,25 @@ export interface GameExportMeta {
   [key: string]: unknown;
 }
 
+/** 80% 卡点自动校准的调参元数据（保存在编辑器元数据 editor.generationMeta 中，游戏运行时忽略）。 */
+export interface GenerationMeta {
+  targetBottleneckProgress?: number;
+  actualBottleneckP10?: number;
+  actualBottleneckP50?: number;
+  actualBottleneckP90?: number;
+  bottleneckRate?: number;
+  normalDeadlockRate?: number;
+  optimalWinRate?: number;
+  safeProgressPercent?: number;
+  blockerWarmupProgress?: number;
+  blockerCount?: number;
+  capacityDelayRatio?: number;
+  tuneScore?: number;
+  tuneCandidates?: number;
+  accepted?: boolean;
+  [key: string]: unknown;
+}
+
 /** 编辑源文件：编辑器唯一可信数据，保存完整、可回读。 */
 export interface LevelSource {
   schemaVersion: number;

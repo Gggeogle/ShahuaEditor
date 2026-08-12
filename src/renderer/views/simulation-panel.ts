@@ -8,7 +8,7 @@ import { PALETTE, textColor } from '../../shared/constants/palette';
 import { clampInt } from '../../shared/utils/clamp';
 import { findSimulationCandidate } from '../../core/simulation/gameplay-engine';
 import { renderSimulationPreview } from '../canvas/editor-renderer';
-import { byId } from '../dom';
+import { byId, showToast } from '../dom';
 import type { EditorStore } from '../store/editor-store';
 
 export class SimulationPanel {
@@ -29,6 +29,7 @@ export class SimulationPanel {
     byId('toggleSimulationBtn').addEventListener('click', () => this.toggleLoop());
     byId('resolveSimulationBtn').addEventListener('click', () => {
       const result = this.store.advanceStep();
+      if (this.autoMergeEnabled()) this.store.mergeRoadBuckets();
       if (['win', 'deadlock', 'empty'].includes(result.status)) this.stopLoop();
     });
     byId('simulationSpeed').addEventListener('change', () => {
@@ -62,6 +63,18 @@ export class SimulationPanel {
       byId<HTMLInputElement>('absorptionRows').value = String(value);
       this.store.setAbsorptionRows(value);
     });
+    byId('mergeRoadBtn').addEventListener('click', () => {
+      const result = this.store.mergeRoadBuckets();
+      if (result.merged === 0) {
+        showToast('传送带上没有 ≥3 个的同色桶可合成。');
+      } else {
+        showToast(`已合成 ${result.merged} 个大桶，释放 ${result.freedSlots} 个槽位。`);
+      }
+    });
+  }
+
+  private autoMergeEnabled(): boolean {
+    return byId<HTMLInputElement>('mergeSameColor').checked;
   }
 
   private stopLoop(): void {
@@ -82,6 +95,7 @@ export class SimulationPanel {
     this.running = true;
     this.timerId = window.setInterval(() => {
       const result = this.store.advanceStep();
+      if (this.autoMergeEnabled()) this.store.mergeRoadBuckets();
       if (['win', 'deadlock', 'empty'].includes(result.status)) this.stopLoop();
     }, this.stepMs);
     this.render();
@@ -228,6 +242,7 @@ export class SimulationPanel {
         if (row === 0) {
           button.addEventListener('click', () => {
             store.deployBucket(col);
+            if (this.autoMergeEnabled()) store.mergeRoadBuckets();
             if (!this.running) this.startLoop();
           });
         }

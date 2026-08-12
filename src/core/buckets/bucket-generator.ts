@@ -6,7 +6,7 @@ import {
   COLOR_LIMIT,
   ROAD_CAPACITY
 } from '../../shared/constants/gameplay';
-import { clampInt } from '../../shared/utils/clamp';
+import { clampInt, clampNumber } from '../../shared/utils/clamp';
 import type { BottleneckMode, BucketPhase } from '../../shared/constants/gameplay';
 import type { BucketConfig, CapacitySettings } from '../../shared/models/bucket';
 import type { BucketGenerationResult, GenerationEstimate } from '../../shared/models/level';
@@ -25,6 +25,10 @@ export interface BucketGeneratorOptions {
   capacitySettings: CapacitySettings;
   absorptionRows?: number;
   roadCapacity?: number;
+  /** blocker 开始暴露的初始参考进度（0～1），默认 0.74。 */
+  blockerWarmupProgress?: number;
+  /** 目标主卡点进度（0～1），默认 0.80。 */
+  targetBottleneckProgress?: number;
 }
 
 /** 确定性伪随机数生成器（与原版一致）。 */
@@ -574,7 +578,7 @@ export function generateBucketLayout(columns: number[][], options: BucketGenerat
   const originalColumns = clonePlannerColumns(columns);
   const peopleCounts = plannerTotalCounts(columns);
   const totalPeople = plannerPeopleCount(columns);
-  const safePercent = clampInt(options.safeProgressPercent, 50, 95, 70);
+  const safePercent = clampInt(options.safeProgressPercent, 50, 95, 74);
   const requestedBlockers = clampInt(options.lateBlockerCount, 1, 4, 2);
   const slotCount = options.rows * options.cols;
   const blockerCount = Math.min(4, requestedBlockers, Math.max(1, slotCount - 2));
@@ -601,7 +605,19 @@ export function generateBucketLayout(columns: number[][], options: BucketGenerat
   const lateBudget = Math.max(0, slotCount - safeSequence.length);
   const latePlanResult = plannerBuildSafeSequence(columns, plannerPeopleCount(columns), lateBudget, random, 'recovery', settings, absorptionRows);
   const lateBase = latePlanResult.sequence;
-  const bottleneck = plannerCreateLateBottleneck(lateBase, lateStartColumns, blockerCount, mode, delayRatio, settings, absorptionRows);
+  const targetDeployProgress = clampNumber(options.blockerWarmupProgress ?? 0.74, 0.5, 0.95, 0.74);
+  const targetPressureProgress = clampNumber(options.targetBottleneckProgress ?? 0.80, 0.6, 0.98, 0.80);
+  const bottleneck = plannerCreateLateBottleneck(
+    lateBase,
+    lateStartColumns,
+    blockerCount,
+    mode,
+    delayRatio,
+    settings,
+    absorptionRows,
+    targetDeployProgress,
+    targetPressureProgress
+  );
   let generated = [...safeSequence, ...bottleneck.blockers, ...bottleneck.recovery];
 
   if (generated.length < slotCount) generated = plannerSplitToFill(generated, slotCount);
@@ -647,4 +663,12 @@ export function generateBucketLayout(columns: number[][], options: BucketGenerat
       preferredCapacities: capacityCoverage.preferredCapacities
     }
   };
+}
+
+/** 单次确定性生成入口（保留现有逻辑，供自动调参器反复调用）。 */
+export function generateBucketLayoutOnce(
+  columns: number[][],
+  options: BucketGeneratorOptions
+): BucketGenerationResult {
+  return generateBucketLayout(columns, options);
 }

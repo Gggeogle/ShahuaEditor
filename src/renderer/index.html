@@ -247,7 +247,7 @@
               <div class="inline-fields four">
                 <div class="field">
                   <label for="safeProgressPercent">顺畅阶段结束进度</label>
-                  <input id="safeProgressPercent" type="number" min="50" max="95" step="1" value="70" />
+                  <input id="safeProgressPercent" type="number" min="50" max="95" step="1" value="74" />
                 </div>
                 <div class="field">
                   <label for="lateBlockerCount">后期目标占位盒子</label>
@@ -278,6 +278,32 @@
               <button id="autoDistributeBtn" class="success">生成 0-80% 顺畅＋后期卡点</button>
               <button id="randomizeBucketBtn">随机颜色</button>
               <button id="clearBucketsBtn" class="ghost">重置盒子</button>
+            </div>
+
+            <div class="generation-controls">
+              <div class="inline-fields four">
+                <div class="field">
+                  <label for="tuneTargetProgress">主卡点目标（%）</label>
+                  <input id="tuneTargetProgress" type="number" min="50" max="95" step="1" value="80" />
+                </div>
+                <div class="field">
+                  <label for="tuneTolerance">容差（±%）</label>
+                  <input id="tuneTolerance" type="number" min="1" max="10" step="1" value="5" />
+                </div>
+                <div class="field">
+                  <label for="tuneWarmup">blocker 预热（%）</label>
+                  <input id="tuneWarmup" type="number" min="60" max="90" step="1" value="74" />
+                </div>
+                <div class="field">
+                  <label for="tuneAuto">自动调优</label>
+                  <input id="tuneAuto" type="checkbox" checked />
+                </div>
+              </div>
+              <div class="action-row">
+                <button id="tuneBucketsBtn" class="success">生成并校准 80% 卡点</button>
+                <span id="tuneProgressText" class="helper">尚未运行校准。</span>
+              </div>
+              <div id="tuneResultPanel" class="tune-result-panel" hidden></div>
             </div>
           </div>
 
@@ -341,6 +367,10 @@
             <label class="simulation-speed" for="absorptionRows">底部检测区域（吸收几排）
               <input id="absorptionRows" type="number" min="1" max="20" step="1" value="2" style="width:76px;height:38px;" />
             </label>
+            <label class="check-label" title="传送带上同一颜色 ≥3 个桶时，自动合成一个大桶（容量 = 各组容量之和）">
+              <input id="mergeSameColor" type="checkbox" checked /> 自动合成同色桶（≥3 合并）
+            </label>
+            <button id="mergeRoadBtn" type="button" title="立即把传送带上 ≥3 个同色桶合成大桶">手动合成同色桶</button>
           </div>
           <div class="simulation-layout">
             <div class="simulation-subpanel">

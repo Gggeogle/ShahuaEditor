@@ -1,11 +1,25 @@
-import { BUCKET_COLS_MAX, BUCKET_PHASE_NAMES, BUCKET_ROWS_MAX } from '../../shared/constants/gameplay';
+import {
+  ABSORPTION_ROWS,
+  BUCKET_COLS_MAX,
+  BUCKET_PHASE_NAMES,
+  BUCKET_ROWS_MAX,
+  ROAD_CAPACITY
+} from '../../shared/constants/gameplay';
 import { PALETTE, textColor } from '../../shared/constants/palette';
 import { clampInt, clampNumber } from '../../shared/utils/clamp';
 import { computeCapacityStatus, getBucketSlotCount } from '../../core/buckets/bucket-capacity';
-import type { BucketGenerationResult } from '../../shared/models/level';
+import type { BucketGenerationResult, GenerationMeta } from '../../shared/models/level';
 import { renderPaletteButtons } from '../palette-ui';
 import { byId, showToast } from '../dom';
 import type { EditorStore } from '../store/editor-store';
+import { buildSimulationColumns } from '../../core/simulation/gravity-engine';
+import {
+  DEFAULT_BOTTLENECK_TARGET,
+  tuneBucketLayoutForTargetProgress,
+  type BottleneckTargetOptions,
+  type BucketGenerationContext,
+  type TunedBucketLayoutResult
+} from '../../core/buckets/bucket-layout-tuner';
 
 export class BucketPanel {
   private lastGeneration: BucketGenerationResult | null = null;
@@ -60,6 +74,7 @@ export class BucketPanel {
       this.store.resetBuckets();
       this.lastGeneration = null;
     });
+    byId('tuneBucketsBtn').addEventListener('click', () => void this.runTune());
     byId('spacingX').addEventListener('change', () => {
       this.store.setSpacing(
         clampNumber(byId<HTMLInputElement>('spacingX').value, -999, 999, 0.08),
@@ -90,7 +105,7 @@ export class BucketPanel {
     });
 
     byId('safeProgressPercent').addEventListener('change', () => {
-      this.store.setGenerator({ safeProgressPercent: clampInt(byId<HTMLInputElement>('safeProgressPercent').value, 50, 95, 70) });
+      this.store.setGenerator({ safeProgressPercent: clampInt(byId<HTMLInputElement>('safeProgressPercent').value, 50, 95, 74) });
     });
     byId('lateBlockerCount').addEventListener('change', () => {
       this.store.setGenerator({ lateBlockerCount: clampInt(byId<HTMLInputElement>('lateBlockerCount').value, 1, 4, 2) });
@@ -116,6 +131,109 @@ export class BucketPanel {
       if (!preferredCapacities.includes(value)) preferredCapacities.push(value);
     }
     return { maxCapacity, preferredCapacities };
+  }
+
+  private async runTune(): Promise<void> {
+    const store = this.store;
+    if (!store.totalPeople || !store.state.document.buckets.length) {
+      showToast('当前图案没有人物数据，无法校准卡点。');
+      return;
+    }
+    this.syncGeneratorInputs();
+    const btn = byId<HTMLButtonElement>('tuneBucketsBtn');
+    const progress = byId('tuneProgressText');
+    btn.disabled = true;
+    progress.textContent = '正在生成并校准（多策略模拟中，请稍候）…';
+    byId('tuneResultPanel').hidden = true;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    try {
+      const doc = store.state.document;
+      const grids = doc.grids;
+      const columns = buildSimulationColumns(grids);
+      const roadCapacity = doc.gameplay?.roadCapacity ?? ROAD_CAPACITY;
+      const absorptionRows = doc.gameplay?.absorptionRows ?? ABSORPTION_ROWS;
+      const context: BucketGenerationContext = {
+        grids,
+        columns,
+        rows: doc.bucketRows,
+        cols: doc.bucketCols,
+        capacitySettings: doc.capacityRules,
+        roadCapacity,
+        absorptionRows
+      };
+      const generator = doc.generator;
+      const targetProgress = clampNumber(byId<HTMLInputElement>('tuneTargetProgress').value, 50, 95, 80) / 100;
+      const warmup = clampNumber(byId<HTMLInputElement>('tuneWarmup').value, 60, 90, 74) / 100;
+      const baseOptions = {
+        safeProgressPercent: generator.safeProgressPercent,
+        lateBlockerCount: generator.lateBlockerCount,
+        bottleneckMode: generator.bottleneckMode,
+        capacityDelayRatio: generator.capacityDelayRatio,
+        warmupRows: generator.bottleneckWarmupRows,
+        seed: doc.imageSource.seed,
+        rows: doc.bucketRows,
+        cols: doc.bucketCols,
+        capacitySettings: doc.capacityRules,
+        absorptionRows,
+        roadCapacity,
+        blockerWarmupProgress: warmup,
+        targetBottleneckProgress: targetProgress
+      };
+      const target: BottleneckTargetOptions = {
+        ...DEFAULT_BOTTLENECK_TARGET,
+        targetBottleneckProgress: targetProgress,
+        blockerWarmupProgress: warmup,
+        bottleneckTolerance: clampNumber(byId<HTMLInputElement>('tuneTolerance').value, 1, 10, 5) / 100,
+        autoTuneBottleneck: byId<HTMLInputElement>('tuneAuto').checked
+      };
+      const result = tuneBucketLayoutForTargetProgress(context, baseOptions, target);
+      const meta: GenerationMeta | null = result.analysis ? {
+        targetBottleneckProgress: targetProgress,
+        actualBottleneckP10: result.analysis.bottleneckP10 ?? undefined,
+        actualBottleneckP50: result.analysis.bottleneckP50 ?? undefined,
+        actualBottleneckP90: result.analysis.bottleneckP90 ?? undefined,
+        bottleneckRate: result.analysis.bottleneckRate,
+        normalDeadlockRate: result.analysis.normalDeadlockRate,
+        optimalWinRate: result.analysis.optimalWinRate,
+        safeProgressPercent: result.parameters.safeProgressPercent,
+        blockerWarmupProgress: result.parameters.blockerWarmupProgress,
+        blockerCount: result.parameters.blockerCount,
+        capacityDelayRatio: result.parameters.capacityDelayRatio,
+        tuneScore: result.score,
+        tuneCandidates: result.triedCandidates,
+        accepted: result.accepted
+      } : null;
+      store.applyGeneratedLayout(result.layout, meta);
+      this.renderTuneResult(result, targetProgress);
+      progress.textContent = `校准完成（共测试 ${result.triedCandidates} 套候选）。`;
+    } catch (error) {
+      progress.textContent = '校准失败。';
+      showToast(`校准失败：${(error as Error).message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  private renderTuneResult(result: TunedBucketLayoutResult, targetProgress: number): void {
+    const panel = byId('tuneResultPanel');
+    panel.hidden = false;
+    const a = result.analysis;
+    const fmt = (value: number | null | undefined): string => value != null ? `${(value * 100).toFixed(1)}%` : '—';
+    panel.className = `tune-result-panel ${result.accepted ? 'ok' : 'warn'}`;
+    const p10 = a?.bottleneckP10 != null ? (a.bottleneckP10 * 100).toFixed(1) : '—';
+    const p50 = a?.bottleneckP50 != null ? (a.bottleneckP50 * 100).toFixed(1) : '—';
+    const p90 = a?.bottleneckP90 != null ? (a.bottleneckP90 * 100).toFixed(1) : '—';
+    const warnings = result.warnings.length
+      ? `<div style="color:#ffbf62">说明：${result.warnings.join('；')}</div>`
+      : '';
+    panel.innerHTML = `
+      <div><b>目标卡点：</b>${(targetProgress * 100).toFixed(0)}%（±5%）</div>
+      <div><b>预测卡点 P50：</b>${p50}　<b>P10～P90：</b>${p10}～${p90}</div>
+      <div><b>卡点触发率：</b>${fmt(a?.bottleneckRate)}　<b>最优路线通关率：</b>${fmt(a?.optimalWinRate)}　<b>常规路线硬死局率：</b>${fmt(a?.normalDeadlockRate)}</div>
+      <div><b>最终参数：</b>顺畅 ${result.parameters.safeProgressPercent}% · blocker预热 ${(result.parameters.blockerWarmupProgress * 100).toFixed(0)}% · 阻塞 ${result.parameters.blockerCount} · 残留 ${(result.parameters.capacityDelayRatio * 100).toFixed(0)}% · ${result.parameters.bottleneckMode}</div>
+      <div><b>结果：</b>${result.accepted ? '通过' : '未完全达标'}（评分 ${result.score.toFixed(1)}，共 ${result.triedCandidates} 套候选）</div>
+      ${warnings}
+    `;
   }
 
   private syncGeneratorInputs(): void {

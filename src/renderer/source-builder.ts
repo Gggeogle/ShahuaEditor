@@ -1,5 +1,5 @@
 import { buildLevelSource, type LevelDocument } from '../core/serialization/source-serializer';
-import type { LevelSource } from '../shared/models/level';
+import type { GameExportMeta, LevelSource } from '../shared/models/level';
 import type { EditorStore } from './store/editor-store';
 
 /** 将编辑器内存状态构建为可保存的 LevelSource。 */
@@ -23,11 +23,21 @@ export function buildSourceFromEditorStore(store: EditorStore): LevelSource {
     gameplay: state.document.gameplay,
     analysisSettings: state.document.analysisSettings
   };
+  const editor = state.gameExport?.editor && typeof state.gameExport.editor === 'object'
+    ? { ...(state.gameExport.editor as Record<string, unknown>) }
+    : {};
+  const gameExport: GameExportMeta = {
+    ...state.gameExport,
+    editor: {
+      ...editor,
+      generationMeta: state.generationMeta ?? undefined
+    }
+  };
   return buildLevelSource({
     levelId: state.levelId,
     runtimeConfigId: state.runtimeConfigId,
     displayName: state.displayName,
-    gameExport: state.gameExport ?? {},
+    gameExport,
     document
   });
 }

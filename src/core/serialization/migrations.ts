@@ -95,7 +95,7 @@ export function defaultCapacityRules(): CapacityRules {
 
 export function defaultGenerator(): BucketGeneratorConfig {
   return {
-    safeProgressPercent: 70,
+    safeProgressPercent: 74,
     lateBlockerCount: 2,
     bottleneckMode: 'capacity',
     capacityDelayRatio: 25,
@@ -275,7 +275,7 @@ export function migrateLevelSource(raw: unknown): LevelSource {
     ? bucketGridRaw.generator as Record<string, unknown>
     : {};
   const generator: BucketGeneratorConfig = {
-    safeProgressPercent: clampInt(generatorRaw.safeProgressPercent, 50, 95, 70),
+    safeProgressPercent: clampInt(generatorRaw.safeProgressPercent, 50, 95, 74),
     lateBlockerCount: clampInt(generatorRaw.lateBlockerCount, 1, 4, 2),
     bottleneckMode: ['mixed', 'color', 'capacity'].includes(String(generatorRaw.bottleneckMode))
       ? String(generatorRaw.bottleneckMode) as BucketGeneratorConfig['bottleneckMode']
