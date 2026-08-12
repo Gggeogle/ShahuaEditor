@@ -95,11 +95,16 @@ export function defaultCapacityRules(): CapacityRules {
 
 export function defaultGenerator(): BucketGeneratorConfig {
   return {
+    profile: 'soft80',
     safeProgressPercent: 74,
     lateBlockerCount: 2,
     bottleneckMode: 'capacity',
     capacityDelayRatio: 25,
-    bottleneckWarmupRows: 2
+    bottleneckWarmupRows: 2,
+    hiddenColorCount: 3,
+    hiddenPrimaryRatio: 0.45,
+    reserveRareGateColor: true,
+    allowForcedDeadlock: false
   };
 }
 
@@ -275,13 +280,20 @@ export function migrateLevelSource(raw: unknown): LevelSource {
     ? bucketGridRaw.generator as Record<string, unknown>
     : {};
   const generator: BucketGeneratorConfig = {
+    profile: ['easy', 'soft80', 'hard80'].includes(String(generatorRaw.profile))
+      ? String(generatorRaw.profile) as BucketGeneratorConfig['profile']
+      : 'soft80',
     safeProgressPercent: clampInt(generatorRaw.safeProgressPercent, 50, 95, 74),
-    lateBlockerCount: clampInt(generatorRaw.lateBlockerCount, 1, 4, 2),
+    lateBlockerCount: clampInt(generatorRaw.lateBlockerCount, 0, 4, 2),
     bottleneckMode: ['mixed', 'color', 'capacity'].includes(String(generatorRaw.bottleneckMode))
       ? String(generatorRaw.bottleneckMode) as BucketGeneratorConfig['bottleneckMode']
       : 'capacity',
     capacityDelayRatio: clampInt(generatorRaw.capacityDelayRatio, 10, 100, 25),
-    bottleneckWarmupRows: clampInt(generatorRaw.bottleneckWarmupRows, 1, 4, 2)
+    bottleneckWarmupRows: clampInt(generatorRaw.bottleneckWarmupRows, 1, 4, 2),
+    hiddenColorCount: clampInt(generatorRaw.hiddenColorCount, 2, 4, 3),
+    hiddenPrimaryRatio: clampNumber(generatorRaw.hiddenPrimaryRatio, 0.3, 0.6, 0.45),
+    reserveRareGateColor: generatorRaw.reserveRareGateColor !== false,
+    allowForcedDeadlock: generatorRaw.allowForcedDeadlock === true
   };
   const buckets = normalizeBuckets(
     rawBucketsForRows,

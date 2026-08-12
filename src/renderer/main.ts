@@ -176,7 +176,7 @@ function bindTopbar(): void {
   });
 }
 
-byId('buildVersion').textContent = '沙画关卡编辑器 v1.3 · 2026-08-11（桶颜色 JSON=编辑器+1 已同步）';
+byId('buildVersion').textContent = '沙画关卡编辑器 v1.4 · 2026-08-12（Easy / Soft80 / Hard80 三模式生成）';
 
 const projectPanel = new ProjectPanel({
   editorStore,

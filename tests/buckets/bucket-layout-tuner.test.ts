@@ -21,8 +21,14 @@ function summary(partial: Partial<BottleneckAnalysisSummary>): BottleneckAnalysi
     deadlockP50: 0.9,
     optimalWinRate: 1,
     bucketRanges: [],
+    rareGateDeployProgress: null,
+    dualOversizeOverlapProgress: null,
+    maxConcurrentBlockedBuckets: 0,
+    minEffectiveRoadSlots: null,
+    naturalPassRate: 1,
+    requiresRescue: false,
     ...partial
-  };
+  } as BottleneckAnalysisSummary;
 }
 
 describe('80%卡点自动调参', () => {
@@ -81,6 +87,17 @@ describe('80%卡点自动调参', () => {
       bucketRanges: [
         { count: 3, sum: 2.4, min: 0.7, max: 0.9 }
       ],
+      hard: {
+        peakBlockedBuckets: 0,
+        minEffectiveRoadSlots: null,
+        rareGateDeployProgress: null,
+        rareGateMaxResidencySteps: 0,
+        dualOversizeOverlapProgress: null,
+        dualOversizeOverlapSteps: 0,
+        maxConcurrentHardBlockers: 0,
+        rareGateDeploySamples: 0,
+        dualOverlapSamples: 0
+      },
       settings: {
         runsPerStrategy: 10,
         seed: 1,

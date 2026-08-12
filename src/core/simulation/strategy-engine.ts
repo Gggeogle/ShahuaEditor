@@ -27,7 +27,10 @@ export function batchCreateRunState(
         colorId: source.colorId,
         capacity: source.num,
         filled: 0,
-        position: 0
+        position: 0,
+        bottleneckType: source.bottleneckType,
+        gateGroupId: source.gateGroupId,
+        gateRole: source.gateRole
       });
     }
   }
@@ -55,7 +58,15 @@ export function batchCreateRunState(
     stagnantSteps: 0,
     stagnationStartProgress: null,
     bottleneckCandidateStreak: 0,
-    bottleneckCandidateStartProgress: null
+    bottleneckCandidateStartProgress: null,
+    peakBlockedBuckets: 0,
+    minEffectiveRoadSlots: null,
+    rareGateDeployProgress: null,
+    rareGateMaxResidencySteps: 0,
+    rareGateResidencySteps: 0,
+    dualOversizeOverlapProgress: null,
+    dualOversizeOverlapSteps: 0,
+    maxConcurrentHardBlockers: 0
   };
 }
 
@@ -272,8 +283,48 @@ export function batchCloneRunState(run: BatchRunState): BatchRunState {
     stagnantSteps: run.stagnantSteps,
     stagnationStartProgress: run.stagnationStartProgress,
     bottleneckCandidateStreak: run.bottleneckCandidateStreak,
-    bottleneckCandidateStartProgress: run.bottleneckCandidateStartProgress
+    bottleneckCandidateStartProgress: run.bottleneckCandidateStartProgress,
+    peakBlockedBuckets: run.peakBlockedBuckets,
+    minEffectiveRoadSlots: run.minEffectiveRoadSlots,
+    rareGateDeployProgress: run.rareGateDeployProgress,
+    rareGateMaxResidencySteps: run.rareGateMaxResidencySteps,
+    rareGateResidencySteps: run.rareGateResidencySteps,
+    dualOversizeOverlapProgress: run.dualOversizeOverlapProgress,
+    dualOversizeOverlapSteps: run.dualOversizeOverlapSteps,
+    maxConcurrentHardBlockers: run.maxConcurrentHardBlockers
   };
+}
+
+/** Hard80 指标统计：阻塞桶、有效槽位、稀有门闩驻留、双大桶重叠。 */
+export function updateHardGateMetrics(run: BatchRunState): void {
+  const visible = batchVisibleCounts(run);
+  const effective = run.road.filter(bucket => bucket.filled < bucket.capacity && visible[bucket.colorId] > 0).length;
+  const effectiveSlots = effective + Math.max(0, run.roadCapacity - run.road.length);
+  if (run.minEffectiveRoadSlots === null || effectiveSlots < run.minEffectiveRoadSlots) {
+    run.minEffectiveRoadSlots = effectiveSlots;
+  }
+  const blocked = run.road.length - effective;
+  if (blocked > run.peakBlockedBuckets) run.peakBlockedBuckets = blocked;
+  const hardBlockers = run.road.filter(bucket =>
+    bucket.gateRole === 'rare_front' || bucket.gateRole === 'dual_a' || bucket.gateRole === 'dual_b'
+  ).length;
+  if (hardBlockers > run.maxConcurrentHardBlockers) run.maxConcurrentHardBlockers = hardBlockers;
+  const rare = run.road.find(bucket => bucket.gateRole === 'rare_front');
+  if (rare) {
+    if (run.rareGateDeployProgress === null) run.rareGateDeployProgress = batchProgress(run);
+    run.rareGateResidencySteps += 1;
+    if (run.rareGateResidencySteps > run.rareGateMaxResidencySteps) {
+      run.rareGateMaxResidencySteps = run.rareGateResidencySteps;
+    }
+  } else {
+    run.rareGateResidencySteps = 0;
+  }
+  const hasDualA = run.road.some(bucket => bucket.gateRole === 'dual_a');
+  const hasDualB = run.road.some(bucket => bucket.gateRole === 'dual_b');
+  if (hasDualA && hasDualB) {
+    if (run.dualOversizeOverlapProgress === null) run.dualOversizeOverlapProgress = batchProgress(run);
+    run.dualOversizeOverlapSteps += 1;
+  }
 }
 
 export function batchSettleRoad(run: BatchRunState, gridSize: number, maxCycles = 48): { absorbed: number; completed: number } {
@@ -567,6 +618,7 @@ export function batchRunOne(
 
   for (let step = 0; step < settings.maxSteps; step += 1) {
     run.decisionSteps = step;
+    updateHardGateMetrics(run);
     if (batchPeopleCount(run) <= 0) { outcome = 'win'; break; }
 
     let snapshot = batchPressureSnapshot(run, settings.roadThreshold, settings.choiceThreshold, grids.size);
@@ -613,7 +665,14 @@ export function batchRunOne(
     averageBottleneckChoices: run.bottleneckSamples ? run.bottleneckChoiceSum / run.bottleneckSamples : null,
     firstRecoverySteps: run.firstRecoverySteps,
     deploymentProgress: run.deploymentProgress,
-    decisionSteps: run.decisionSteps
+    decisionSteps: run.decisionSteps,
+    peakBlockedBuckets: run.peakBlockedBuckets,
+    minEffectiveRoadSlots: run.minEffectiveRoadSlots,
+    rareGateDeployProgress: run.rareGateDeployProgress,
+    rareGateMaxResidencySteps: run.rareGateMaxResidencySteps,
+    dualOversizeOverlapProgress: run.dualOversizeOverlapProgress,
+    dualOversizeOverlapSteps: run.dualOversizeOverlapSteps,
+    maxConcurrentHardBlockers: run.maxConcurrentHardBlockers
   };
 }
 

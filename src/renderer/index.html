@@ -246,14 +246,36 @@
             <div class="generation-controls">
               <div class="inline-fields four">
                 <div class="field">
+                  <label for="generationProfile">生成模式</label>
+                  <select id="generationProfile">
+                    <option value="easy">轻松通关</option>
+                    <option value="soft80" selected>80%软卡</option>
+                    <option value="hard80">80%强卡</option>
+                  </select>
+                </div>
+                <div class="field mode-easy-hard">
+                  <label for="hiddenColorCount">隐藏颜色数（2～4）</label>
+                  <input id="hiddenColorCount" type="number" min="2" max="4" step="1" value="3" />
+                </div>
+                <div class="field mode-easy-hard">
+                  <label for="hiddenPrimaryRatio">隐藏主色占比（%）</label>
+                  <input id="hiddenPrimaryRatio" type="number" min="30" max="60" step="1" value="45" />
+                </div>
+                <div class="field mode-hard80">
+                  <label for="allowForcedDeadlock">允许强制无解</label>
+                  <input id="allowForcedDeadlock" type="checkbox" />
+                </div>
+              </div>
+              <div class="inline-fields four">
+                <div class="field mode-easy-soft80">
                   <label for="safeProgressPercent">顺畅阶段结束进度</label>
                   <input id="safeProgressPercent" type="number" min="50" max="95" step="1" value="74" />
                 </div>
-                <div class="field">
+                <div class="field mode-soft80">
                   <label for="lateBlockerCount">后期目标占位盒子</label>
-                  <input id="lateBlockerCount" type="number" min="1" max="4" step="1" value="2" />
+                  <input id="lateBlockerCount" type="number" min="0" max="4" step="1" value="2" />
                 </div>
-                <div class="field">
+                <div class="field mode-soft80">
                   <label for="bottleneckMode">卡点方式</label>
                   <select id="bottleneckMode">
                     <option value="mixed">颜色错配＋容量错配</option>
@@ -261,11 +283,11 @@
                     <option value="capacity" selected>优先容量错配（推荐）</option>
                   </select>
                 </div>
-              <div class="field">
+              <div class="field mode-soft80">
                 <label for="capacityDelayRatio">容量延迟比例</label>
                 <input id="capacityDelayRatio" type="number" min="10" max="100" step="5" value="25" />
               </div>
-              <div class="field">
+              <div class="field mode-easy-soft80">
                 <label for="bottleneckWarmupRows">卡点预热行数</label>
                 <input id="bottleneckWarmupRows" type="number" min="1" max="4" step="1" value="2" />
               </div>
@@ -282,19 +304,23 @@
 
             <div class="generation-controls">
               <div class="inline-fields four">
-                <div class="field">
+                <div class="field mode-not-easy">
                   <label for="tuneTargetProgress">主卡点目标（%）</label>
                   <input id="tuneTargetProgress" type="number" min="50" max="95" step="1" value="80" />
                 </div>
-                <div class="field">
+                <div class="field mode-soft80-only">
                   <label for="tuneTolerance">容差（±%）</label>
                   <input id="tuneTolerance" type="number" min="1" max="10" step="1" value="5" />
                 </div>
-                <div class="field">
+                <div class="field mode-soft80-only">
                   <label for="tuneWarmup">blocker 预热（%）</label>
                   <input id="tuneWarmup" type="number" min="60" max="90" step="1" value="74" />
                 </div>
-                <div class="field">
+                <div class="field mode-all">
+                  <label for="tuneRuns">每策略验证次数</label>
+                  <input id="tuneRuns" type="number" min="3" max="50" step="1" value="20" />
+                </div>
+                <div class="field mode-soft80-only">
                   <label for="tuneAuto">自动调优</label>
                   <input id="tuneAuto" type="checkbox" checked />
                 </div>

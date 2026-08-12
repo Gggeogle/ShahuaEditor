@@ -74,6 +74,9 @@ export interface BatchRunState {
     capacity: number;
     filled: number;
     position: number;
+    bottleneckType?: string;
+    gateGroupId?: string;
+    gateRole?: string;
   }>>;
   road: Array<{
     bucketIndex: number;
@@ -81,6 +84,9 @@ export interface BatchRunState {
     capacity: number;
     filled: number;
     position: number;
+    bottleneckType?: string;
+    gateGroupId?: string;
+    gateRole?: string;
   }>;
   completed: number;
   initialPeople: number;
@@ -100,6 +106,20 @@ export interface BatchRunState {
   stagnationStartProgress: number | null;
   bottleneckCandidateStreak: number;
   bottleneckCandidateStartProgress: number | null;
+  /** Hard80：峰值阻塞桶数。 */
+  peakBlockedBuckets: number;
+  /** Hard80：最低有效槽位（可吸收桶 + 空槽）。 */
+  minEffectiveRoadSlots: number | null;
+  /** Hard80：稀有门闩首次上阵进度。 */
+  rareGateDeployProgress: number | null;
+  /** Hard80：稀有门闩最长连续驻留决策步。 */
+  rareGateMaxResidencySteps: number;
+  rareGateResidencySteps: number;
+  /** Hard80：双大桶同时滞留的首次进度与累计步数。 */
+  dualOversizeOverlapProgress: number | null;
+  dualOversizeOverlapSteps: number;
+  /** Hard80：同时在场强卡桶峰值。 */
+  maxConcurrentHardBlockers: number;
 }
 
 export interface BatchRunResult {
@@ -116,6 +136,13 @@ export interface BatchRunResult {
   firstRecoverySteps: number | null;
   deploymentProgress: Map<number, number>;
   decisionSteps: number;
+  peakBlockedBuckets: number;
+  minEffectiveRoadSlots: number | null;
+  rareGateDeployProgress: number | null;
+  rareGateMaxResidencySteps: number;
+  dualOversizeOverlapProgress: number | null;
+  dualOversizeOverlapSteps: number;
+  maxConcurrentHardBlockers: number;
 }
 
 export interface StrategyStats {
@@ -165,6 +192,18 @@ export interface BottleneckAnalysisSummary {
   deadlockP50: number | null;
   optimalWinRate: number;
   bucketRanges: BucketDeploymentRange[];
+  /** Hard80：稀有门闩平均首次上阵进度。 */
+  rareGateDeployProgress: number | null;
+  /** Hard80：双大桶同时滞留的平均首次进度。 */
+  dualOversizeOverlapProgress: number | null;
+  /** Hard80：平均峰值阻塞桶数。 */
+  maxConcurrentBlockedBuckets: number;
+  /** Hard80：平均最低有效槽位。 */
+  minEffectiveRoadSlots: number | null;
+  /** 自然通过率（= 最优策略通关率）。 */
+  naturalPassRate: number;
+  /** Hard80：是否需要广告救援（双大桶重叠且有效槽位≤2）。 */
+  requiresRescue: boolean;
 }
 
 export interface BatchAnalysisResult {
@@ -176,6 +215,17 @@ export interface BatchAnalysisResult {
   deadlockProgresses: number[];
   strategyStats: Record<string, StrategyStats>;
   bucketRanges: BucketRange[];
+  hard: {
+    peakBlockedBuckets: number;
+    minEffectiveRoadSlots: number | null;
+    rareGateDeployProgress: number | null;
+    rareGateMaxResidencySteps: number;
+    dualOversizeOverlapProgress: number | null;
+    dualOversizeOverlapSteps: number;
+    maxConcurrentHardBlockers: number;
+    rareGateDeploySamples: number;
+    dualOverlapSamples: number;
+  };
   settings: AnalysisSettings;
 }
 

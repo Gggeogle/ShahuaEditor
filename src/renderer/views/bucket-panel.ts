@@ -15,11 +15,14 @@ import type { EditorStore } from '../store/editor-store';
 import { buildSimulationColumns } from '../../core/simulation/gravity-engine';
 import {
   DEFAULT_BOTTLENECK_TARGET,
-  tuneBucketLayoutForTargetProgress,
+  DEFAULT_GENERATION_TARGET,
+  generateAndTuneBucketLayout,
   type BottleneckTargetOptions,
   type BucketGenerationContext,
+  type GenerationTargetOptions,
   type TunedBucketLayoutResult
 } from '../../core/buckets/bucket-layout-tuner';
+import type { BucketGenerationProfile } from '../../shared/models/bucket';
 
 export class BucketPanel {
   private lastGeneration: BucketGenerationResult | null = null;
@@ -108,7 +111,7 @@ export class BucketPanel {
       this.store.setGenerator({ safeProgressPercent: clampInt(byId<HTMLInputElement>('safeProgressPercent').value, 50, 95, 74) });
     });
     byId('lateBlockerCount').addEventListener('change', () => {
-      this.store.setGenerator({ lateBlockerCount: clampInt(byId<HTMLInputElement>('lateBlockerCount').value, 1, 4, 2) });
+      this.store.setGenerator({ lateBlockerCount: clampInt(byId<HTMLInputElement>('lateBlockerCount').value, 0, 4, 2) });
     });
     byId('bottleneckMode').addEventListener('change', () => {
       const value = byId<HTMLSelectElement>('bottleneckMode').value;
@@ -119,6 +122,22 @@ export class BucketPanel {
     });
     byId('bottleneckWarmupRows').addEventListener('change', () => {
       this.store.setGenerator({ bottleneckWarmupRows: clampInt(byId<HTMLInputElement>('bottleneckWarmupRows').value, 1, 4, 2) });
+    });
+    byId('generationProfile').addEventListener('change', () => {
+      const value = byId<HTMLSelectElement>('generationProfile').value;
+      this.store.setGenerator({
+        profile: (['easy', 'soft80', 'hard80'].includes(value) ? value : 'soft80') as BucketGenerationProfile
+      });
+      this.syncModeFields();
+    });
+    byId('hiddenColorCount').addEventListener('change', () => {
+      this.store.setGenerator({ hiddenColorCount: clampInt(byId<HTMLInputElement>('hiddenColorCount').value, 2, 4, 3) });
+    });
+    byId('hiddenPrimaryRatio').addEventListener('change', () => {
+      this.store.setGenerator({ hiddenPrimaryRatio: clampNumber(byId<HTMLInputElement>('hiddenPrimaryRatio').value, 30, 60, 45) / 100 });
+    });
+    byId('allowForcedDeadlock').addEventListener('change', () => {
+      this.store.setGenerator({ allowForcedDeadlock: byId<HTMLInputElement>('allowForcedDeadlock').checked });
     });
   }
 
@@ -136,14 +155,14 @@ export class BucketPanel {
   private async runTune(): Promise<void> {
     const store = this.store;
     if (!store.totalPeople || !store.state.document.buckets.length) {
-      showToast('当前图案没有人物数据，无法校准卡点。');
+      showToast('当前图案没有人物数据，无法生成。');
       return;
     }
     this.syncGeneratorInputs();
     const btn = byId<HTMLButtonElement>('tuneBucketsBtn');
     const progress = byId('tuneProgressText');
     btn.disabled = true;
-    progress.textContent = '正在生成并校准（多策略模拟中，请稍候）…';
+    progress.textContent = '正在按当前模式生成并验证（多策略模拟中，请稍候）…';
     byId('tuneResultPanel').hidden = true;
     await new Promise(resolve => setTimeout(resolve, 30));
     try {
@@ -162,8 +181,11 @@ export class BucketPanel {
         absorptionRows
       };
       const generator = doc.generator;
+      const profile = generator.profile ?? 'soft80';
       const targetProgress = clampNumber(byId<HTMLInputElement>('tuneTargetProgress').value, 50, 95, 80) / 100;
       const warmup = clampNumber(byId<HTMLInputElement>('tuneWarmup').value, 60, 90, 74) / 100;
+      const runs = clampInt(byId<HTMLInputElement>('tuneRuns').value, 3, 50, 20);
+      const plan = store.getUpperColorPlan();
       const baseOptions = {
         safeProgressPercent: generator.safeProgressPercent,
         lateBlockerCount: generator.lateBlockerCount,
@@ -177,17 +199,25 @@ export class BucketPanel {
         absorptionRows,
         roadCapacity,
         blockerWarmupProgress: warmup,
-        targetBottleneckProgress: targetProgress
-      };
-      const target: BottleneckTargetOptions = {
-        ...DEFAULT_BOTTLENECK_TARGET,
         targetBottleneckProgress: targetProgress,
-        blockerWarmupProgress: warmup,
-        bottleneckTolerance: clampNumber(byId<HTMLInputElement>('tuneTolerance').value, 1, 10, 5) / 100,
-        autoTuneBottleneck: byId<HTMLInputElement>('tuneAuto').checked
+        profile,
+        hiddenColorIds: plan?.selectedColors ?? [],
+        hiddenPrimaryColorId: plan?.primaryColorId ?? -1,
+        reservedRareColorId: plan?.reservedRareColorId ?? null,
+        allowForcedDeadlock: generator.allowForcedDeadlock
       };
-      const result = tuneBucketLayoutForTargetProgress(context, baseOptions, target);
+      const target: GenerationTargetOptions = {
+        ...DEFAULT_GENERATION_TARGET,
+        profile,
+        targetBottleneckProgress: targetProgress,
+        bottleneckTolerance: clampNumber(byId<HTMLInputElement>('tuneTolerance').value, 1, 10, 5) / 100,
+        allowForcedDeadlock: generator.allowForcedDeadlock,
+        quickRunsPerStrategy: Math.max(3, Math.min(20, runs)),
+        finalRunsPerStrategy: runs
+      };
+      const result = generateAndTuneBucketLayout(context, baseOptions, target);
       const meta: GenerationMeta | null = result.analysis ? {
+        profile,
         targetBottleneckProgress: targetProgress,
         actualBottleneckP10: result.analysis.bottleneckP10 ?? undefined,
         actualBottleneckP50: result.analysis.bottleneckP50 ?? undefined,
@@ -195,6 +225,12 @@ export class BucketPanel {
         bottleneckRate: result.analysis.bottleneckRate,
         normalDeadlockRate: result.analysis.normalDeadlockRate,
         optimalWinRate: result.analysis.optimalWinRate,
+        naturalPassRate: result.analysis.naturalPassRate,
+        rareGateDeployProgress: result.analysis.rareGateDeployProgress ?? undefined,
+        dualOversizeOverlapProgress: result.analysis.dualOversizeOverlapProgress ?? undefined,
+        maxConcurrentBlockedBuckets: result.analysis.maxConcurrentBlockedBuckets,
+        minEffectiveRoadSlots: result.analysis.minEffectiveRoadSlots ?? undefined,
+        requiresRescue: result.analysis.requiresRescue,
         safeProgressPercent: result.parameters.safeProgressPercent,
         blockerWarmupProgress: result.parameters.blockerWarmupProgress,
         blockerCount: result.parameters.blockerCount,
@@ -204,8 +240,8 @@ export class BucketPanel {
         accepted: result.accepted
       } : null;
       store.applyGeneratedLayout(result.layout, meta);
-      this.renderTuneResult(result, targetProgress);
-      progress.textContent = `校准完成（共测试 ${result.triedCandidates} 套候选）。`;
+      this.renderTuneResult(result, target);
+      progress.textContent = `生成完成（共验证 ${result.triedCandidates} 套候选）。`;
     } catch (error) {
       progress.textContent = '校准失败。';
       showToast(`校准失败：${(error as Error).message}`);
@@ -214,22 +250,31 @@ export class BucketPanel {
     }
   }
 
-  private renderTuneResult(result: TunedBucketLayoutResult, targetProgress: number): void {
+  private renderTuneResult(result: TunedBucketLayoutResult, target: GenerationTargetOptions): void {
     const panel = byId('tuneResultPanel');
     panel.hidden = false;
     const a = result.analysis;
     const fmt = (value: number | null | undefined): string => value != null ? `${(value * 100).toFixed(1)}%` : '—';
     panel.className = `tune-result-panel ${result.accepted ? 'ok' : 'warn'}`;
+    const profileName = target.profile === 'easy' ? '轻松通关' : target.profile === 'hard80' ? '80%强卡' : '80%软卡';
     const p10 = a?.bottleneckP10 != null ? (a.bottleneckP10 * 100).toFixed(1) : '—';
     const p50 = a?.bottleneckP50 != null ? (a.bottleneckP50 * 100).toFixed(1) : '—';
     const p90 = a?.bottleneckP90 != null ? (a.bottleneckP90 * 100).toFixed(1) : '—';
+    const hardLine = target.profile === 'hard80' && a
+      ? `<div><b>稀有门闩首现：</b>${fmt(a.rareGateDeployProgress)}　<b>双大桶重叠：</b>${fmt(a.dualOversizeOverlapProgress)}　<b>峰值阻塞桶：</b>${a.maxConcurrentBlockedBuckets.toFixed(1)}　<b>最低有效槽位：</b>${a.minEffectiveRoadSlots?.toFixed(1) ?? '—'}</div>`
+      : '';
+    const easyLine = target.profile === 'easy' && a
+      ? `<div><b>综合通关率：</b>${fmt(a.winRate)}　<b>持续卡点率：</b>${fmt(a.bottleneckRate)}</div>`
+      : '';
     const warnings = result.warnings.length
       ? `<div style="color:#ffbf62">说明：${result.warnings.join('；')}</div>`
       : '';
     panel.innerHTML = `
-      <div><b>目标卡点：</b>${(targetProgress * 100).toFixed(0)}%（±5%）</div>
+      <div><b>生成模式：</b>${profileName}　<b>目标卡点：</b>${(target.targetBottleneckProgress * 100).toFixed(0)}%（±${(target.bottleneckTolerance * 100).toFixed(0)}%）</div>
       <div><b>预测卡点 P50：</b>${p50}　<b>P10～P90：</b>${p10}～${p90}</div>
       <div><b>卡点触发率：</b>${fmt(a?.bottleneckRate)}　<b>最优路线通关率：</b>${fmt(a?.optimalWinRate)}　<b>常规路线硬死局率：</b>${fmt(a?.normalDeadlockRate)}</div>
+      ${hardLine}
+      ${easyLine}
       <div><b>最终参数：</b>顺畅 ${result.parameters.safeProgressPercent}% · blocker预热 ${(result.parameters.blockerWarmupProgress * 100).toFixed(0)}% · 阻塞 ${result.parameters.blockerCount} · 残留 ${(result.parameters.capacityDelayRatio * 100).toFixed(0)}% · ${result.parameters.bottleneckMode}</div>
       <div><b>结果：</b>${result.accepted ? '通过' : '未完全达标'}（评分 ${result.score.toFixed(1)}，共 ${result.triedCandidates} 套候选）</div>
       ${warnings}
@@ -238,11 +283,32 @@ export class BucketPanel {
 
   private syncGeneratorInputs(): void {
     const generator = this.store.state.document.generator;
+    byId<HTMLSelectElement>('generationProfile').value = generator.profile ?? 'soft80';
     byId<HTMLInputElement>('safeProgressPercent').value = String(generator.safeProgressPercent);
     byId<HTMLInputElement>('lateBlockerCount').value = String(generator.lateBlockerCount);
     byId<HTMLSelectElement>('bottleneckMode').value = generator.bottleneckMode;
     byId<HTMLInputElement>('capacityDelayRatio').value = String(generator.capacityDelayRatio);
     byId<HTMLInputElement>('bottleneckWarmupRows').value = String(generator.bottleneckWarmupRows);
+    byId<HTMLInputElement>('hiddenColorCount').value = String(generator.hiddenColorCount);
+    byId<HTMLInputElement>('hiddenPrimaryRatio').value = String(Math.round((generator.hiddenPrimaryRatio ?? 0.45) * 100));
+    byId<HTMLInputElement>('allowForcedDeadlock').checked = generator.allowForcedDeadlock === true;
+    this.syncModeFields();
+  }
+
+  /** 按生成模式显示/隐藏参数（规格 §49）。 */
+  private syncModeFields(): void {
+    const profile = this.store.state.document.generator.profile ?? 'soft80';
+    const toggle = (selector: string, show: boolean): void => {
+      document.querySelectorAll<HTMLElement>(selector).forEach(element => {
+        element.hidden = !show;
+      });
+    };
+    toggle('.mode-easy-soft80', profile === 'easy' || profile === 'soft80');
+    toggle('.mode-soft80', profile === 'soft80');
+    toggle('.mode-soft80-only', profile === 'soft80');
+    toggle('.mode-not-easy', profile !== 'easy');
+    toggle('.mode-easy-hard', profile === 'easy' || profile === 'hard80');
+    toggle('.mode-hard80', profile === 'hard80');
   }
 
   private updateCountLimit(usePendingInputs: boolean): void {

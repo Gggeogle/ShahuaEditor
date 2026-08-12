@@ -36,8 +36,17 @@ import {
 import { resampleSquareColorGrid, resizeUpperColumns, resizeUpperRows } from '../../core/grid/grid-resampler';
 import { getBucketSlotCount, makeDefaultBucket, normalizeBuckets } from '../../core/buckets/bucket-capacity';
 import { generateBucketLayout, plannerTotalCounts, seededRandom } from '../../core/buckets/bucket-generator';
+import {
+  generateEasyBucketLayout,
+  generateHard80BaselineLayout
+} from '../../core/buckets/bucket-generator';
 import { buildSimulationColumns } from '../../core/simulation/gravity-engine';
 import { autoUpperRowColors } from '../../core/grid/templates';
+import {
+  analyzeMainColorProfiles,
+  generateUpperColorPlan,
+  type UpperColorPlanResult
+} from '../../core/grid/upper-color-planner';
 import { clampInt } from '../../shared/utils/clamp';
 import {
   advanceSimulationStep,
@@ -94,6 +103,7 @@ export class EditorStore {
   private undoStack: GridSnapshot[] = [];
   private redoStack: GridSnapshot[] = [];
   private listeners = new Set<() => void>();
+  private upperPlan: UpperColorPlanResult | null = null;
 
   state: EditorState = {
     levelId: '',
@@ -109,7 +119,18 @@ export class EditorStore {
       capacityRules: { maxCapacity: 200, preferredCapacities: [200, 100] },
       spacingX: 0.08,
       spacingY: 0.08,
-      generator: { safeProgressPercent: 74, lateBlockerCount: 2, bottleneckMode: 'capacity', capacityDelayRatio: 25, bottleneckWarmupRows: 2 },
+      generator: {
+        profile: 'soft80',
+        safeProgressPercent: 74,
+        lateBlockerCount: 2,
+        bottleneckMode: 'capacity',
+        capacityDelayRatio: 25,
+        bottleneckWarmupRows: 2,
+        hiddenColorCount: 3,
+        hiddenPrimaryRatio: 0.45,
+        reserveRareGateColor: true,
+        allowForcedDeadlock: false
+      },
       imageSource: { fileName: '', gridSize: MAIN_GRID_SIZE, colorLimit: 19, seed: 390840, fitMode: 'cover', transparentColorId: 11, alphaThreshold: 16, nearestNeighbor: true, cleanIsolatedPixels: true },
       gameplay: {} as GameplayConfig,
       analysisSettings: {} as AnalysisSettings
@@ -414,9 +435,31 @@ export class EditorStore {
     const counts = this.getColorCounts('main');
     const active = counts.map((count, id) => count > 0 ? id : -1).filter(id => id >= 0);
     const logicalCount = Math.max(0, Math.ceil(grids.upperRows / PHYSICAL_ROWS_PER_LOGICAL_ROW));
-    const colors = autoUpperRowColors(logicalCount, active);
+    const profiles = analyzeMainColorProfiles(grids.sandGrid, grids.size);
+    const generator = this.state.document.generator;
+    const plan = generateUpperColorPlan(
+      logicalCount,
+      profiles.length ? profiles : active.map(colorId => ({
+        colorId,
+        totalCount: 1,
+        totalRatio: 1 / Math.max(1, active.length),
+        bottomRatio: 1,
+        sideRatio: 0,
+        topRatio: 0,
+        centerRatio: 0,
+        earlyExposureScore: 1,
+        lateExposureScore: 0
+      })),
+      {
+        colorCount: (generator.hiddenColorCount as 2 | 3 | 4) || 3,
+        primaryRatio: generator.hiddenPrimaryRatio || 0.45,
+        reserveRareColor: generator.reserveRareGateColor,
+        seed: this.state.document.imageSource.seed
+      }
+    );
+    this.upperPlan = plan;
     for (let l = 0; l < logicalCount; l += 1) {
-      const colorId = colors[l] ?? 0;
+      const colorId = plan.rowColors[l] ?? 0;
       const start = l * PHYSICAL_ROWS_PER_LOGICAL_ROW;
       const end = Math.min(grids.upperRows, start + PHYSICAL_ROWS_PER_LOGICAL_ROW);
       for (let y = start; y < end; y += 1) {
@@ -424,7 +467,12 @@ export class EditorStore {
       }
     }
     this.resetSimulation();
-    this.markDirty('已按数字（每个数字 400 粒 = 5 行）生成上方补充颜色。');
+    this.markDirty(`已按 ${plan.selectedColors.length} 色隐藏区计划生成上方补充颜色（主色 ${plan.primaryColorId}${plan.reservedRareColorId != null ? `，保留稀有色 ${plan.reservedRareColorId}` : ''}）。`);
+  }
+
+  /** 最近一次隐藏区颜色计划（供 Hard80 门闩/主色大桶使用）。 */
+  getUpperColorPlan(): UpperColorPlanResult | null {
+    return this.upperPlan;
   }
 
   /** 设置传送带容量（1～20）。*/
@@ -567,7 +615,9 @@ export class EditorStore {
       };
     }
     const columns = buildSimulationColumns(doc.grids);
-    const result = generateBucketLayout(columns, {
+    const plan = this.upperPlan;
+    const profile = doc.generator.profile ?? 'soft80';
+    const commonOptions = {
       safeProgressPercent: doc.generator.safeProgressPercent,
       lateBlockerCount: doc.generator.lateBlockerCount,
       bottleneckMode: doc.generator.bottleneckMode,
@@ -578,12 +628,23 @@ export class EditorStore {
       cols: doc.bucketCols,
       capacitySettings: doc.capacityRules,
       absorptionRows: doc.gameplay?.absorptionRows ?? ABSORPTION_ROWS,
-      roadCapacity: doc.gameplay?.roadCapacity ?? ROAD_CAPACITY
-    });
+      roadCapacity: doc.gameplay?.roadCapacity ?? ROAD_CAPACITY,
+      profile,
+      hiddenColorIds: plan?.selectedColors ?? [],
+      hiddenPrimaryColorId: plan?.primaryColorId ?? -1,
+      reservedRareColorId: plan?.reservedRareColorId ?? null,
+      allowForcedDeadlock: doc.generator.allowForcedDeadlock
+    };
+    const result = profile === 'easy'
+      ? generateEasyBucketLayout(columns, commonOptions)
+      : profile === 'hard80'
+        ? generateHard80BaselineLayout(columns, commonOptions)
+        : generateBucketLayout(columns, commonOptions);
     doc.buckets = result.buckets;
     this.state.selectedBucketIndex = 0;
     this.resetSimulation();
-    this.markDirty(`已生成 0-${doc.generator.safeProgressPercent}% 顺畅、${doc.generator.safeProgressPercent}% 后卡点的盒子布局。`);
+    const profileName = profile === 'easy' ? '轻松通关' : profile === 'hard80' ? '80%强卡' : '80%软卡';
+    this.markDirty(`已按「${profileName}」模式生成盒子布局。`);
     return result;
   }
 

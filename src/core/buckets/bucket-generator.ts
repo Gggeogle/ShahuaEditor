@@ -8,12 +8,14 @@ import {
 } from '../../shared/constants/gameplay';
 import { clampInt, clampNumber } from '../../shared/utils/clamp';
 import type { BottleneckMode, BucketPhase } from '../../shared/constants/gameplay';
-import type { BucketConfig, CapacitySettings } from '../../shared/models/bucket';
+import type { BucketConfig, BucketGenerationProfile, CapacitySettings } from '../../shared/models/bucket';
 import type { BucketGenerationResult, GenerationEstimate } from '../../shared/models/level';
 import { choosePreferredBucketCapacity, getDefaultBucketCapacity, nextCapacityStep } from './bucket-capacity';
 import { plannerCreateLateBottleneck } from './bottleneck-generator';
+import { buildColumnColorProfiles, generateHardGateStructure } from './hard-gate-generator';
 
 export interface BucketGeneratorOptions {
+  profile?: BucketGenerationProfile;
   safeProgressPercent: number;
   lateBlockerCount: number;
   bottleneckMode: BottleneckMode;
@@ -29,6 +31,17 @@ export interface BucketGeneratorOptions {
   blockerWarmupProgress?: number;
   /** 目标主卡点进度（0～1），默认 0.80。 */
   targetBottleneckProgress?: number;
+  /** 隐藏区颜色计划（由 upper-color-planner 提供）。 */
+  hiddenColorIds?: number[];
+  hiddenPrimaryColorId?: number;
+  /** Hard80 保留的稀有色（不进入隐藏区）。 */
+  reservedRareColorId?: number | null;
+  /** Hard80 是否允许真正无自然解。 */
+  allowForcedDeadlock?: boolean;
+  /** Hard80 稀有桶容量缩放（调参用）。 */
+  rareCapacityScale?: number;
+  /** Hard80 双大桶容量缩放（调参用）。 */
+  dualCapacityScale?: number;
 }
 
 /** 确定性伪随机数生成器（与原版一致）。 */
@@ -233,6 +246,262 @@ export function plannerSplitToFill(
     );
   }
   return result;
+}
+
+/**
+ * Easy 容量策略：优先在末尾新增同色小桶，而不是放大早期桶，
+ * 避免“容量补偿”意外制造残留（规格 §15/§16）。
+ */
+export function plannerEnsureEasyCapacityCoverage(
+  sequence: ArrangeBucketItem[],
+  slotCount: number,
+  peopleCounts: number[],
+  settings: CapacitySettings
+): { sequence: ArrangeBucketItem[]; warnings: string[] } {
+  const items = sequence.map(item => ({ ...item, frontRow: Boolean(item.frontRow) }));
+  const warnings: string[] = [];
+  const capacityByColor = (): number[] => {
+    const result = new Array(COLOR_LIMIT).fill(0);
+    for (const item of items) result[item.colorId] += Math.max(0, Number(item.num) || 0);
+    return result;
+  };
+  let guard = 0;
+  while (guard < slotCount * 8 + 40) {
+    guard += 1;
+    const capacities = capacityByColor();
+    const deficitColor = peopleCounts
+      .map((count, colorId) => ({ colorId, deficit: count - capacities[colorId] }))
+      .find(item => item.deficit > 0);
+    if (!deficitColor) break;
+    const colorId = deficitColor.colorId;
+    const deficit = deficitColor.deficit;
+    if (items.length < slotCount) {
+      const num = Math.min(deficit, Math.min(settings.maxCapacity, 200));
+      items.push({ colorId, num, phase: 'safe', note: 'Easy 末尾补位小桶（不放大早期桶）', frontRow: false });
+    } else {
+      // 槽位已满：只允许放大该色最后一个桶（后排），尽量不动前排。
+      let targetIndex = -1;
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        if (items[index].colorId === colorId) {
+          targetIndex = index;
+          break;
+        }
+      }
+      if (targetIndex < 0) {
+        warnings.push(`Easy：颜色 ${colorId} 无同色桶可补，容量不足。`);
+        break;
+      }
+      const add = Math.min(deficit, settings.maxCapacity - items[targetIndex].num);
+      if (add <= 0) {
+        warnings.push(`Easy：颜色 ${colorId} 已达单桶上限仍不足。`);
+        break;
+      }
+      items[targetIndex] = {
+        ...items[targetIndex],
+        num: items[targetIndex].num + add,
+        note: `${items[targetIndex].note || '盒子'}；槽位不足时后排补足 +${add}`
+      };
+    }
+  }
+  return { sequence: items, warnings };
+}
+
+/**
+ * Easy 排布：同一行尽量颜色不同、同一列相邻尽量不同色（规格 §18）。
+ * 按原顺序逐行贪心放置，保持队列部署顺序。
+ */
+export function plannerArrangeEasyBuckets(
+  sequence: ArrangeBucketItem[],
+  cols: number
+): ArrangeBucketItem[] {
+  const columnCount = Math.max(1, cols);
+  const arranged: ArrangeBucketItem[] = [];
+  for (let start = 0; start < sequence.length; start += columnCount) {
+    const rowItems = sequence.slice(start, start + columnCount);
+    const usedColors = new Set<number>();
+    for (const item of rowItems) {
+      let placed = false;
+      // 在当前行中寻找未占用同色的列
+      const rowIndex = Math.floor(arranged.length / columnCount);
+      const rowStart = rowIndex * columnCount;
+      for (let col = 0; col < columnCount && !placed; col += 1) {
+        const index = rowStart + col;
+        const occupied = arranged[index];
+        if (occupied) continue;
+        const above = arranged[index - columnCount];
+        const sameAsAbove = above != null && above.colorId === item.colorId;
+        if (usedColors.has(item.colorId) && sameAsAbove) continue;
+        usedColors.add(item.colorId);
+        arranged[index] = { ...item, frontRow: rowIndex === 0 };
+        placed = true;
+      }
+      if (!placed) {
+        // 兜底：放入行内第一个空位
+        const rowIndex = Math.floor(arranged.length / columnCount);
+        const rowStart = rowIndex * columnCount;
+        for (let col = 0; col < columnCount; col += 1) {
+          const index = rowStart + col;
+          if (!arranged[index]) {
+            arranged[index] = { ...item, frontRow: rowIndex === 0 };
+            placed = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return arranged.filter((item): item is ArrangeBucketItem => Boolean(item));
+}
+
+/**
+ * Easy 模式生成：首排贴合 + 顺畅到 100%，不生成 blocker，
+ * 容量用“末尾补小桶”策略，排布防同色成列（规格 §17）。
+ */
+export function generateEasyBucketLayout(
+  columns: number[][],
+  options: BucketGeneratorOptions
+): BucketGenerationResult {
+  const originalColumns = clonePlannerColumns(columns);
+  const peopleCounts = plannerTotalCounts(columns);
+  const totalPeople = plannerPeopleCount(columns);
+  const slotCount = options.rows * options.cols;
+  const random = seededRandom(clampInt(options.seed, -2147483648, 2147483647, 390840));
+  const settings = options.capacitySettings;
+  const absorptionRows = clampInt(options.absorptionRows ?? ABSORPTION_ROWS, ABSORPTION_ROWS_MIN, ABSORPTION_ROWS_MAX, ABSORPTION_ROWS);
+  const roadCapacity = clampInt(options.roadCapacity ?? ROAD_CAPACITY, 1, 20, ROAD_CAPACITY);
+
+  const frontRowBudget = Math.min(options.cols, slotCount);
+  const frontPlan = plannerBuildFrontRow(columns, frontRowBudget, random, settings, absorptionRows);
+  const remainingTarget = Math.max(0, totalPeople - frontPlan.removed);
+  const safeBudget = Math.max(0, slotCount - frontPlan.sequence.length);
+  const safePlan = plannerBuildSafeSequence(columns, remainingTarget, safeBudget, random, 'safe', settings, absorptionRows);
+  const sequence = [...frontPlan.sequence, ...safePlan.sequence];
+  const coverage = plannerEnsureEasyCapacityCoverage(sequence, slotCount, peopleCounts, settings);
+  const arranged = plannerArrangeEasyBuckets(coverage.sequence, options.cols).slice(0, slotCount);
+  const buckets: BucketConfig[] = arranged.map((item, index) => ({
+    row: Math.floor(index / options.cols),
+    col: index % options.cols,
+    colorId: clampInt(item.colorId, 0, COLOR_LIMIT - 1, 0),
+    num: clampInt(item.num, 1, settings.maxCapacity, 1),
+    mystery: false,
+    phase: 'safe',
+    order: index + 1,
+    note: item.note || 'Easy 顺畅桶'
+  }));
+  const estimate = plannerEstimateLayout(buckets, originalColumns, roadCapacity, absorptionRows);
+  const warnings = [
+    ...coverage.warnings,
+    ...(estimate.win ? [] : [`Easy 预估在 ${(estimate.progress * 100).toFixed(1)}% 无法清场。`])
+  ];
+  return {
+    buckets,
+    warnings,
+    estimate,
+    counts: {
+      safe: buckets.length,
+      blocker: 0,
+      recovery: 0,
+      addedCapacity: 0,
+      replacedSlots: 0,
+      unresolvedColors: [],
+      actualSafeProgress: totalPeople > 0 ? 1 : 0,
+      maxCapacity: settings.maxCapacity,
+      preferredCapacities: [...settings.preferredCapacities]
+    }
+  };
+}
+
+/**
+ * Hard80 基线布局：先用 Easy 生成全量顺畅桶（保证容量守恒），
+ * 再把稀有色门闩、同列主色大桶、双色超大桶按目标进度换入对应槽位
+ * （被换出的桶移到队列末尾，保证每种颜色总容量不变）。
+ */
+export function generateHard80BaselineLayout(
+  columns: number[][],
+  options: BucketGeneratorOptions
+): BucketGenerationResult {
+  const easy = generateEasyBucketLayout(columns.map(column => column.slice()), options);
+  const slotCount = options.rows * options.cols;
+  const cols = options.cols;
+  const buckets = easy.buckets.map(bucket => ({ ...bucket }));
+  // 补满固定槽位：拆分当前最大的桶（同色总量不变）。
+  while (buckets.length < slotCount) {
+    let splitIndex = -1;
+    let maxNum = 1;
+    for (let index = 0; index < buckets.length; index += 1) {
+      if (buckets[index].num > maxNum) {
+        maxNum = buckets[index].num;
+        splitIndex = index;
+      }
+    }
+    if (splitIndex < 0) break;
+    const source = buckets[splitIndex];
+    const first = Math.max(1, Math.floor(source.num / 2));
+    const second = source.num - first;
+    if (second <= 0) break;
+    buckets.splice(splitIndex, 1,
+      { ...source, num: first, note: `${source.note || '盒子'}；拆分补满槽位` },
+      { ...source, num: second, note: `${source.note || '盒子'}；拆分补满槽位` }
+    );
+  }
+  const absorptionRows = clampInt(options.absorptionRows ?? ABSORPTION_ROWS, ABSORPTION_ROWS_MIN, ABSORPTION_ROWS_MAX, ABSORPTION_ROWS);
+  const hard = generateHardGateStructure({
+    columns,
+    gridSize: Math.max(1, columns.length),
+    absorptionRows,
+    capacitySettings: options.capacitySettings,
+    colorProfiles: buildColumnColorProfiles(columns),
+    hiddenColorIds: options.hiddenColorIds ?? [],
+    hiddenPrimaryColorId: options.hiddenPrimaryColorId ?? -1,
+    reservedRareColorId: options.reservedRareColorId ?? null,
+    allowForcedDeadlock: options.allowForcedDeadlock ?? false,
+    rareCapacityScale: options.rareCapacityScale,
+    dualCapacityScale: options.dualCapacityScale
+  });
+  if (!hard.rareGate || !hard.mainFollowup || !hard.dualOversize) {
+    return {
+      ...easy,
+      warnings: [...easy.warnings, ...hard.warnings, 'Hard80 结构无法构造，已降级为 Easy 布局（建议按 Soft80 调优）。']
+    };
+  }
+
+  const swapToTail = (targetSlot: number): void => {
+    const tailSlot = slotCount - 1;
+    [buckets[targetSlot], buckets[tailSlot]] = [buckets[tailSlot], buckets[targetSlot]];
+  };
+  const place = (slot: number, bucket: BucketConfig): void => {
+    if (slot < 0 || slot >= slotCount) return;
+    swapToTail(slot);
+    buckets[slot] = {
+      ...bucket,
+      row: Math.floor(slot / cols),
+      col: slot % cols,
+      order: slot + 1
+    };
+  };
+  const rareSlot = Math.min(slotCount - 1, Math.max(0, Math.round(slotCount * 0.74)));
+  const mainSlot = rareSlot + cols;
+  const dualASlot = Math.min(slotCount - 1, Math.max(0, Math.round(slotCount * 0.80)));
+  const dualBSlot = Math.min(slotCount - 1, Math.max(0, Math.round(slotCount * 0.82)));
+  place(rareSlot, hard.rareGate);
+  if (mainSlot < slotCount) place(mainSlot, hard.mainFollowup);
+  place(dualASlot, hard.dualOversize[0]);
+  place(dualBSlot, hard.dualOversize[1]);
+
+  const bucketsFinal = buckets.map((bucket, index) => ({
+    ...bucket,
+    row: Math.floor(index / cols),
+    col: index % cols,
+    order: index + 1
+  }));
+  return {
+    ...easy,
+    buckets: bucketsFinal,
+    warnings: [
+      ...easy.warnings,
+      `Hard80：稀有门闩色 ${hard.rareColorId}，隐藏主色 ${hard.hiddenPrimaryColorId}，双大桶 ${hard.dualColors?.join('/')}。`
+    ]
+  };
 }
 
 export interface FixedSlotCapacityResult {

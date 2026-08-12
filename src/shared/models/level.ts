@@ -96,6 +96,7 @@ export interface GameExportMeta {
 
 /** 80% 卡点自动校准的调参元数据（保存在编辑器元数据 editor.generationMeta 中，游戏运行时忽略）。 */
 export interface GenerationMeta {
+  profile?: string;
   targetBottleneckProgress?: number;
   actualBottleneckP10?: number;
   actualBottleneckP50?: number;
@@ -110,6 +111,18 @@ export interface GenerationMeta {
   tuneScore?: number;
   tuneCandidates?: number;
   accepted?: boolean;
+  /** Hard80 强卡分析结果。 */
+  rareGateColorId?: number;
+  hiddenPrimaryColorId?: number;
+  dualOversizeColors?: [number, number];
+  rareGateDeployProgress?: number;
+  dualOversizeOverlapProgress?: number;
+  maxConcurrentBlockedBuckets?: number;
+  minEffectiveRoadSlots?: number;
+  naturalPassRate?: number;
+  requiresRescue?: boolean;
+  hiddenColorIds?: number[];
+  hiddenColorRatios?: number[];
   [key: string]: unknown;
 }
 

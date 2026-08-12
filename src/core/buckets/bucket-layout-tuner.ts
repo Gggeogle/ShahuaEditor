@@ -1,10 +1,15 @@
 import { clampInt, clampNumber } from '../../shared/utils/clamp';
 import type { BottleneckMode } from '../../shared/constants/gameplay';
-import type { BucketConfig, CapacitySettings } from '../../shared/models/bucket';
+import type { BucketConfig, BucketGenerationProfile, CapacitySettings } from '../../shared/models/bucket';
 import type { BottleneckAnalysisSummary, BucketDeploymentRange } from '../../shared/models/simulation';
 import type { GridInput } from '../simulation/gravity-engine';
 import { analyzeLevel, summarizeBottleneckAnalysis } from '../simulation/batch-analyzer';
-import { generateBucketLayoutOnce, type BucketGeneratorOptions } from './bucket-generator';
+import {
+  generateBucketLayoutOnce,
+  generateEasyBucketLayout,
+  generateHard80BaselineLayout,
+  type BucketGeneratorOptions
+} from './bucket-generator';
 
 /** 目标卡点调参配置（对应规格 §4）。 */
 export interface BottleneckTargetOptions {
@@ -46,6 +51,25 @@ export const DEFAULT_BOTTLENECK_TARGET: BottleneckTargetOptions = {
   earlyAcceptScore: 250
 };
 
+/** 统一的三模式生成目标（对应规格 §43）。 */
+export interface GenerationTargetOptions {
+  profile: BucketGenerationProfile;
+  targetBottleneckProgress: number;
+  bottleneckTolerance: number;
+  allowForcedDeadlock: boolean;
+  quickRunsPerStrategy: number;
+  finalRunsPerStrategy: number;
+}
+
+export const DEFAULT_GENERATION_TARGET: GenerationTargetOptions = {
+  profile: 'soft80',
+  targetBottleneckProgress: 0.80,
+  bottleneckTolerance: 0.05,
+  allowForcedDeadlock: false,
+  quickRunsPerStrategy: 6,
+  finalRunsPerStrategy: 40
+};
+
 export interface BucketGenerationContext {
   grids: GridInput;
   /** 预构建的每列沙流（主图案 + 补充区），供单次生成使用。 */
@@ -82,8 +106,8 @@ interface EvaluatedCandidate {
   meetsTargets: boolean;
 }
 
-/** 评分函数：分数越低越好（对应规格 §12）。 */
-export function scoreBottleneckCandidate(
+/** Soft80 评分函数：分数越低越好（对应规格 §12）。 */
+export function scoreSoft80Candidate(
   analysis: BottleneckAnalysisSummary,
   target: BottleneckTargetOptions
 ): number {
@@ -105,16 +129,16 @@ export function scoreBottleneckCandidate(
   return score;
 }
 
-/** 硬性淘汰条件（对应规格 §13）。 */
-export function candidateMeetsHardConstraints(analysis: BottleneckAnalysisSummary): boolean {
+/** Soft80 硬性淘汰条件（对应规格 §13）。 */
+export function candidateMeetsSoft80HardConstraints(analysis: BottleneckAnalysisSummary): boolean {
   if (analysis.optimalWinRate < 1) return false;
   if (analysis.normalDeadlockRate > 0.05) return false;
   if (analysis.bottleneckP50 == null) return false;
   return true;
 }
 
-/** 提前停止条件（对应规格 §28）。 */
-export function candidateMeetsTargets(
+/** Soft80 提前停止条件（对应规格 §28）。 */
+export function candidateMeetsSoft80Targets(
   analysis: BottleneckAnalysisSummary,
   target: BottleneckTargetOptions
 ): boolean {
@@ -127,6 +151,83 @@ export function candidateMeetsTargets(
     && p50 != null && p50 >= 0.78 && p50 <= 0.82
     && (p10 == null || p10 >= 0.72)
     && (p90 == null || p90 <= 0.88);
+}
+
+/** Easy 评分函数（规格 §20）：通关率越高、死局与卡点越低越好。 */
+export function scoreEasyCandidate(analysis: BottleneckAnalysisSummary): number {
+  let score = 0;
+  score += analysis.normalDeadlockRate * 10000;
+  score += (1 - analysis.optimalWinRate) * 20000;
+  score += analysis.bottleneckRate * 2000;
+  score += (1 - analysis.winRate) * 5000;
+  return score;
+}
+
+/** Easy 硬约束（规格 §21）：不要求存在持续卡点。 */
+export function candidateMeetsEasyTargets(analysis: BottleneckAnalysisSummary): boolean {
+  return analysis.optimalWinRate >= 1
+    && analysis.normalDeadlockRate <= 0.01
+    && analysis.winRate >= 0.98
+    && analysis.bottleneckRate <= 0.10;
+}
+
+/** Hard80 评分函数（规格 §38）。 */
+export function scoreHard80Candidate(
+  analysis: BottleneckAnalysisSummary,
+  allowForcedDeadlock: boolean
+): number {
+  const p50 = analysis.bottleneckP50;
+  if (p50 == null) return 5000;
+  let score = Math.abs(p50 - 0.80) * 1000;
+  if (analysis.bottleneckRate < 0.90) score += (0.90 - analysis.bottleneckRate) * 1500;
+  if (analysis.normalDeadlockRate < 0.45) score += (0.45 - analysis.normalDeadlockRate) * 1800;
+  if (!allowForcedDeadlock && analysis.normalDeadlockRate > 0.85) {
+    score += (analysis.normalDeadlockRate - 0.85) * 2500;
+  }
+  if (!allowForcedDeadlock && analysis.optimalWinRate < 0.05) score += 3000;
+  if (analysis.dualOversizeOverlapProgress == null) score += 1500;
+  if (analysis.minEffectiveRoadSlots != null && analysis.minEffectiveRoadSlots > 2) score += 800;
+  return score;
+}
+
+/** Hard80 硬约束（规格 §39）：默认保留少量自然窄解。 */
+export function candidateMeetsHard80Targets(
+  analysis: BottleneckAnalysisSummary,
+  allowForcedDeadlock: boolean
+): boolean {
+  const p50 = analysis.bottleneckP50;
+  const inTime = p50 != null && p50 >= 0.76 && p50 <= 0.84;
+  const rateOk = analysis.bottleneckRate >= 0.90;
+  const deadlockOk = allowForcedDeadlock
+    ? analysis.normalDeadlockRate >= 0.45
+    : analysis.normalDeadlockRate >= 0.45
+      && analysis.normalDeadlockRate <= 0.85
+      && analysis.optimalWinRate >= 0.05;
+  const structureOk = analysis.rareGateDeployProgress != null
+    && analysis.dualOversizeOverlapProgress != null;
+  const slotsOk = analysis.minEffectiveRoadSlots == null || analysis.minEffectiveRoadSlots <= 2;
+  return inTime && rateOk && deadlockOk && structureOk && slotsOk;
+}
+
+/** 兼容旧名（deprecated wrapper）。 */
+export function scoreBottleneckCandidate(
+  analysis: BottleneckAnalysisSummary,
+  target: BottleneckTargetOptions
+): number {
+  return scoreSoft80Candidate(analysis, target);
+}
+
+/** 兼容旧名（deprecated wrapper）。 */
+export function candidateMeetsHardConstraints(analysis: BottleneckAnalysisSummary): boolean {
+  return candidateMeetsSoft80HardConstraints(analysis);
+}
+
+/** 兼容旧名（deprecated wrapper）。 */
+export function candidateMeetsTargets(
+  analysis: BottleneckAnalysisSummary,
+  target: BottleneckTargetOptions
+): boolean {
+  return candidateMeetsSoft80Targets(analysis, target);
 }
 
 function baseToOptions(
@@ -195,13 +296,20 @@ function buildSettings(runsPerStrategy: number, seed: number) {
   };
 }
 
+interface EvalOptions {
+  scorer?: (analysis: BottleneckAnalysisSummary, target: BottleneckTargetOptions) => number;
+  meetsHard?: (analysis: BottleneckAnalysisSummary) => boolean;
+  meetsTargets?: (analysis: BottleneckAnalysisSummary, target: BottleneckTargetOptions) => boolean;
+}
+
 function evaluateLayout(
   layout: BucketConfig[],
   context: BucketGenerationContext,
   opts: BucketGeneratorOptions,
   runsPerStrategy: number,
   seed: number,
-  target: BottleneckTargetOptions
+  target: BottleneckTargetOptions,
+  evalOpts: EvalOptions = {}
 ): EvaluatedCandidate {
   const batchResult = analyzeLevel(
     {
@@ -216,14 +324,14 @@ function evaluateLayout(
     buildSettings(runsPerStrategy, seed)
   );
   const analysis = summarizeBottleneckAnalysis(batchResult);
-  const score = scoreBottleneckCandidate(analysis, target);
+  const score = (evalOpts.scorer ?? scoreSoft80Candidate)(analysis, target);
   return {
     opts,
     layout,
     analysis,
     score,
-    meetsHard: candidateMeetsHardConstraints(analysis),
-    meetsTargets: candidateMeetsTargets(analysis, target)
+    meetsHard: (evalOpts.meetsHard ?? candidateMeetsSoft80HardConstraints)(analysis),
+    meetsTargets: (evalOpts.meetsTargets ?? candidateMeetsSoft80Targets)(analysis, target)
   };
 }
 
@@ -232,10 +340,16 @@ function evaluateCandidate(
   opts: BucketGeneratorOptions,
   runsPerStrategy: number,
   seed: number,
-  target: BottleneckTargetOptions
+  target: BottleneckTargetOptions,
+  evalOpts: EvalOptions = {}
 ): EvaluatedCandidate {
-  const layout = generateBucketLayoutOnce(context.columns, opts).buckets;
-  return evaluateLayout(layout, context, opts, runsPerStrategy, seed, target);
+  const profile = opts.profile ?? 'soft80';
+  const result = profile === 'easy'
+    ? generateEasyBucketLayout(context.columns, opts)
+    : profile === 'hard80'
+      ? generateHard80BaselineLayout(context.columns, opts)
+      : generateBucketLayoutOnce(context.columns, opts);
+  return evaluateLayout(result.buckets, context, opts, runsPerStrategy, seed, target, evalOpts);
 }
 
 /**
@@ -427,4 +541,177 @@ export function generateTunedBucketLayout(
   target: BottleneckTargetOptions
 ): TunedBucketLayoutResult {
   return tuneBucketLayoutForTargetProgress(context, options, target);
+}
+
+function emptyTunedResult(
+  baseOptions: BucketGeneratorOptions,
+  layout: BucketConfig[],
+  analysis: BottleneckAnalysisSummary | null,
+  score: number,
+  accepted: boolean,
+  tried: number,
+  warnings: string[],
+  profile: BucketGenerationProfile
+): TunedBucketLayoutResult {
+  return {
+    layout,
+    score,
+    parameters: {
+      safeProgressPercent: baseOptions.safeProgressPercent,
+      blockerWarmupProgress: baseOptions.blockerWarmupProgress ?? 0.74,
+      blockerCount: baseOptions.lateBlockerCount,
+      capacityDelayRatio: baseOptions.capacityDelayRatio / 100,
+      bottleneckMode: profile === 'easy' ? 'capacity' : baseOptions.bottleneckMode
+    },
+    analysis,
+    triedCandidates: tried,
+    accepted,
+    warnings
+  };
+}
+
+/** Easy 模式自动验证（规格 §44/§45）：多策略验证，选通关率最高、死局最低的布局。 */
+export function tuneEasyLayout(
+  context: BucketGenerationContext,
+  baseOptions: BucketGeneratorOptions,
+  target: BottleneckTargetOptions
+): TunedBucketLayoutResult {
+  const seeds = [baseOptions.seed, baseOptions.seed + 7919, baseOptions.seed + 15937];
+  const evalOpts: EvalOptions = {
+    scorer: scoreEasyCandidate,
+    meetsHard: () => true,
+    meetsTargets: candidateMeetsEasyTargets
+  };
+  const quick = seeds.map((seed, index) => evaluateCandidate(
+    context,
+    { ...baseOptions, profile: 'easy', lateBlockerCount: 0, seed },
+    target.quickRunsPerStrategy ?? 6,
+    92731 + index,
+    target,
+    evalOpts
+  )).sort((a, b) => scoreEasyCandidate(a.analysis) - scoreEasyCandidate(b.analysis));
+  const best = quick[0] ?? null;
+  if (!best) {
+    return emptyTunedResult(baseOptions, [], null, Number.POSITIVE_INFINITY, false, 0, ['Easy 生成失败。'], 'easy');
+  }
+  const verified = evaluateCandidate(
+    context,
+    { ...best.opts, profile: 'easy' },
+    target.finalRunsPerStrategy ?? 40,
+    92731,
+    target,
+    evalOpts
+  );
+  const accepted = candidateMeetsEasyTargets(verified.analysis);
+  const warnings: string[] = [];
+  if (!accepted) {
+    warnings.push('Easy 未完全达标（目标：通关率≥98%、常规死局≤1%、卡点率≤10%）。');
+  }
+  return emptyTunedResult(
+    baseOptions,
+    verified.layout,
+    verified.analysis,
+    scoreEasyCandidate(verified.analysis),
+    accepted,
+    quick.length,
+    warnings,
+    'easy'
+  );
+}
+
+/** Hard80 模式自动验证（规格 §41/§42/§47）：结构生成 + 容量缩放搜索 + 强卡评分。 */
+export function tuneHard80Layout(
+  context: BucketGenerationContext,
+  baseOptions: BucketGeneratorOptions,
+  target: BottleneckTargetOptions,
+  allowForcedDeadlock: boolean
+): TunedBucketLayoutResult {
+  const evalOpts: EvalOptions = {
+    scorer: (analysis) => scoreHard80Candidate(analysis, allowForcedDeadlock),
+    meetsHard: (analysis) => candidateMeetsHard80Targets(analysis, allowForcedDeadlock),
+    meetsTargets: (analysis) => candidateMeetsHard80Targets(analysis, allowForcedDeadlock)
+  };
+  const scales: Array<{ rare: number; dual: number }> = [
+    { rare: 1, dual: 1 },
+    { rare: 0.8, dual: 1 },
+    { rare: 1.2, dual: 1 },
+    { rare: 1, dual: 0.8 },
+    { rare: 1, dual: 1.2 }
+  ];
+  const quick = scales.map((scale, index) => evaluateCandidate(
+    context,
+    {
+      ...baseOptions,
+      profile: 'hard80',
+      allowForcedDeadlock,
+      rareCapacityScale: scale.rare,
+      dualCapacityScale: scale.dual
+    },
+    target.quickRunsPerStrategy ?? 6,
+    92731 + index,
+    target,
+    evalOpts
+  )).sort((a, b) => scoreHard80Candidate(a.analysis, allowForcedDeadlock) - scoreHard80Candidate(b.analysis, allowForcedDeadlock));
+
+  const downgraded = quick.some(candidate => candidate.layout.length === 0
+    || candidate.opts.profile === 'hard80' && candidate.layout.every(bucket => bucket.gateRole == null));
+  if (downgraded) {
+    const soft = tuneBucketLayoutForTargetProgress(context, { ...baseOptions, profile: 'soft80' }, target);
+    return {
+      ...soft,
+      warnings: ['Hard80 结构无法构造（缺少适合的稀有色或槽位），已降级为标准 80% 软卡。', ...soft.warnings]
+    };
+  }
+
+  const best = quick[0] ?? null;
+  if (!best) {
+    return emptyTunedResult(baseOptions, [], null, Number.POSITIVE_INFINITY, false, 0, ['Hard80 生成失败。'], 'hard80');
+  }
+  const verified = evaluateCandidate(
+    context,
+    { ...best.opts, profile: 'hard80' },
+    target.finalRunsPerStrategy ?? 40,
+    92731,
+    target,
+    evalOpts
+  );
+  const accepted = candidateMeetsHard80Targets(verified.analysis, allowForcedDeadlock);
+  const warnings: string[] = [];
+  if (!accepted) {
+    warnings.push('Hard80 未完全达标（目标：P50 76%～84%、卡点率≥90%、常规死局 45%～85%、保留少量自然窄解）。');
+  }
+  return emptyTunedResult(
+    baseOptions,
+    verified.layout,
+    verified.analysis,
+    scoreHard80Candidate(verified.analysis, allowForcedDeadlock),
+    accepted,
+    quick.length,
+    warnings,
+    'hard80'
+  );
+}
+
+/** 统一入口：按 profile 分派 Easy / Soft80 / Hard80 生成与自动验证（规格 §43）。 */
+export function generateAndTuneBucketLayout(
+  context: BucketGenerationContext,
+  baseOptions: BucketGeneratorOptions,
+  target: GenerationTargetOptions
+): TunedBucketLayoutResult {
+  const profileTarget: BottleneckTargetOptions = {
+    ...DEFAULT_BOTTLENECK_TARGET,
+    targetBottleneckProgress: target.targetBottleneckProgress,
+    bottleneckTolerance: target.bottleneckTolerance,
+    quickRunsPerStrategy: target.quickRunsPerStrategy,
+    finalRunsPerStrategy: target.finalRunsPerStrategy
+  };
+  switch (target.profile) {
+    case 'easy':
+      return tuneEasyLayout(context, { ...baseOptions, profile: 'easy', lateBlockerCount: 0 }, profileTarget);
+    case 'hard80':
+      return tuneHard80Layout(context, { ...baseOptions, profile: 'hard80' }, profileTarget, target.allowForcedDeadlock);
+    case 'soft80':
+    default:
+      return tuneBucketLayoutForTargetProgress(context, { ...baseOptions, profile: 'soft80' }, profileTarget);
+  }
 }

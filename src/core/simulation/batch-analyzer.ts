@@ -49,6 +49,18 @@ export function analyzeLevel(input: BatchAnalysisInput, settings: BatchAnalysisS
     BATCH_STRATEGIES.map(strategy => [strategy.id, batchEmptyStrategyStats(strategy)])
   );
   const bucketRanges = input.buckets.map(() => ({ count: 0, sum: 0, min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY }));
+  const hardAccum = {
+    peakBlockedBuckets: 0,
+    minEffectiveRoadSlotsSum: 0,
+    minEffectiveRoadSlotsCount: 0,
+    rareGateDeploySum: 0,
+    rareGateDeployCount: 0,
+    rareGateMaxResidencySum: 0,
+    dualOversizeOverlapSum: 0,
+    dualOversizeOverlapCount: 0,
+    dualOversizeOverlapStepsSum: 0,
+    maxConcurrentHardBlockers: 0
+  };
   const results: BatchAnalysisResult = {
     totalRuns: 0,
     totalWins: 0,
@@ -58,6 +70,17 @@ export function analyzeLevel(input: BatchAnalysisInput, settings: BatchAnalysisS
     deadlockProgresses: [],
     strategyStats,
     bucketRanges,
+    hard: {
+      peakBlockedBuckets: 0,
+      minEffectiveRoadSlots: null,
+      rareGateDeployProgress: null,
+      rareGateMaxResidencySteps: 0,
+      dualOversizeOverlapProgress: null,
+      dualOversizeOverlapSteps: 0,
+      maxConcurrentHardBlockers: 0,
+      rareGateDeploySamples: 0,
+      dualOverlapSamples: 0
+    },
     settings: {
       runsPerStrategy: settings.runsPerStrategy,
       seed: settings.seed,
@@ -114,12 +137,46 @@ export function analyzeLevel(input: BatchAnalysisInput, settings: BatchAnalysisS
         range.min = Math.min(range.min, progress);
         range.max = Math.max(range.max, progress);
       }
+      hardAccum.peakBlockedBuckets += result.peakBlockedBuckets;
+      hardAccum.maxConcurrentHardBlockers += result.maxConcurrentHardBlockers;
+      hardAccum.rareGateMaxResidencySum += result.rareGateMaxResidencySteps;
+      hardAccum.dualOversizeOverlapStepsSum += result.dualOversizeOverlapSteps;
+      if (result.minEffectiveRoadSlots != null) {
+        hardAccum.minEffectiveRoadSlotsSum += result.minEffectiveRoadSlots;
+        hardAccum.minEffectiveRoadSlotsCount += 1;
+      }
+      if (result.rareGateDeployProgress != null) {
+        hardAccum.rareGateDeploySum += result.rareGateDeployProgress;
+        hardAccum.rareGateDeployCount += 1;
+      }
+      if (result.dualOversizeOverlapProgress != null) {
+        hardAccum.dualOversizeOverlapSum += result.dualOversizeOverlapProgress;
+        hardAccum.dualOversizeOverlapCount += 1;
+      }
       results.totalRuns += 1;
       results.totalWins += result.win ? 1 : 0;
       results.totalDeadlocks += result.hardDeadlock ? 1 : 0;
       results.totalTimeouts += result.timeout ? 1 : 0;
     }
   }
+  const runCount = Math.max(1, results.totalRuns);
+  results.hard = {
+    peakBlockedBuckets: hardAccum.peakBlockedBuckets / runCount,
+    minEffectiveRoadSlots: hardAccum.minEffectiveRoadSlotsCount > 0
+      ? hardAccum.minEffectiveRoadSlotsSum / hardAccum.minEffectiveRoadSlotsCount
+      : null,
+    rareGateDeployProgress: hardAccum.rareGateDeployCount > 0
+      ? hardAccum.rareGateDeploySum / hardAccum.rareGateDeployCount
+      : null,
+    rareGateMaxResidencySteps: hardAccum.rareGateMaxResidencySum / runCount,
+    dualOversizeOverlapProgress: hardAccum.dualOversizeOverlapCount > 0
+      ? hardAccum.dualOversizeOverlapSum / hardAccum.dualOversizeOverlapCount
+      : null,
+    dualOversizeOverlapSteps: hardAccum.dualOversizeOverlapStepsSum / runCount,
+    maxConcurrentHardBlockers: hardAccum.maxConcurrentHardBlockers / runCount,
+    rareGateDeploySamples: hardAccum.rareGateDeployCount,
+    dualOverlapSamples: hardAccum.dualOversizeOverlapCount
+  };
   return results;
 }
 
@@ -156,6 +213,16 @@ export function summarizeBottleneckAnalysis(results: BatchAnalysisResult): Bottl
     bottleneckP90: batchPercentile(results.bottleneckProgresses, 0.9),
     deadlockP50: batchPercentile(results.deadlockProgresses, 0.5),
     optimalWinRate: optimal && optimal.runs > 0 ? optimal.wins / optimal.runs : 0,
-    bucketRanges
+    bucketRanges,
+    rareGateDeployProgress: results.hard.rareGateDeployProgress,
+    dualOversizeOverlapProgress: results.hard.dualOversizeOverlapProgress,
+    maxConcurrentBlockedBuckets: results.hard.peakBlockedBuckets,
+    minEffectiveRoadSlots: results.hard.minEffectiveRoadSlots,
+    naturalPassRate: optimal && optimal.runs > 0 ? optimal.wins / optimal.runs : 0,
+    requiresRescue: Boolean(
+      results.hard.dualOverlapSamples > 0
+      && results.hard.minEffectiveRoadSlots != null
+      && results.hard.minEffectiveRoadSlots <= 2
+    )
   };
 }
